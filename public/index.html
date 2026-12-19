@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PostQueue v2</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#f5f5f3;--surface:#fff;--surface2:#f0efed;--text:#1a1a18;--muted:#888780;
+  --border:#e2e1dc;--border-strong:#ccc;--accent:#1a73e8;--accent-bg:#e8f0fe;
+  --accent-text:#1557b0;--success:#22c55e;--success-bg:#dcfce7;--success-text:#166534;
+  --warn-bg:#fef3c7;--warn-text:#92400e;--danger:#e24b4a;--danger-bg:#fee2e2;--danger-text:#991b1b;
+  --radius:8px;--font:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+}
+body{font-family:var(--font);background:var(--bg);color:var(--text);min-height:100vh}
+button,input,select,textarea{font-family:var(--font)}
+
+/* ── Login ── */
+#login-screen{display:flex;align-items:center;justify-content:center;min-height:100vh;background:var(--bg)}
+.login-box{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:36px 32px;width:360px;box-shadow:0 4px 24px rgba(0,0,0,.08)}
+.login-logo{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.login-mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#f09433 0%,#e6683c 25%,#dc2743 50%,#cc2366 75%,#bc1888 100%);display:flex;align-items:center;justify-content:center}
+.login-mark i{color:#fff;font-size:18px}
+.login-name{font-size:17px;font-weight:700}
+.login-sub{font-size:12px;color:var(--muted);margin-top:2px}
+.field-label{display:block;font-size:12px;color:#666;margin-bottom:5px;font-weight:500}
+.field-input{width:100%;padding:9px 11px;border:1px solid var(--border);border-radius:var(--radius);font-size:14px;background:var(--surface);color:var(--text);transition:border-color .1s}
+.field-input:focus{outline:none;border-color:var(--accent)}
+.field-group{margin-bottom:16px}
+.btn-full{width:100%;padding:10px;font-size:14px;font-weight:600;border-radius:var(--radius);cursor:pointer;border:none;background:var(--accent);color:#fff;transition:opacity .1s}
+.btn-full:hover{opacity:.9}
+#login-error{display:none;background:var(--danger-bg);color:var(--danger-text);border-radius:6px;padding:8px 12px;font-size:13px;margin-bottom:14px}
+
+/* ── Profile selection ── */
+#profile-screen{display:none;align-items:center;justify-content:center;min-height:100vh;background:var(--bg)}
+.profile-box{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:36px 32px;width:400px;box-shadow:0 4px 24px rgba(0,0,0,.08)}
+.profile-grid{display:flex;flex-direction:column;gap:8px;margin-top:16px;max-height:360px;overflow-y:auto}
+.profile-card{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid var(--border);border-radius:10px;cursor:pointer;transition:all .12s;background:var(--surface)}
+.profile-card:hover{border-color:var(--accent);background:var(--accent-bg)}
+.profile-card.selected{border-color:var(--accent);background:var(--accent-bg)}
+.profile-avatar{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#f09433,#dc2743,#bc1888);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.profile-avatar i{color:#fff;font-size:17px}
+.profile-card-name{font-size:14px;font-weight:600}
+.profile-card-handle{font-size:12px;color:var(--muted)}
+.profile-card-check{margin-left:auto;color:var(--accent);font-size:18px;display:none}
+.profile-card.selected .profile-card-check{display:block}
+.profile-disabled-tag{font-size:10px;background:var(--danger-bg);color:var(--danger-text);border-radius:4px;padding:1px 6px;margin-left:6px}
+
+/* ── App shell ── */
+#app{display:none;height:100vh;flex-direction:row}
+.sidebar{width:224px;min-width:224px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+.logo{display:flex;align-items:center;gap:10px;padding:16px;border-bottom:1px solid var(--border)}
+.logo-mark{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#f09433 0%,#e6683c 25%,#dc2743 50%,#cc2366 75%,#bc1888 100%);display:flex;align-items:center;justify-content:center}
+.logo-mark i{color:#fff;font-size:15px}
+.logo-name{font-size:14px;font-weight:700}
+.nav{padding:6px 0;flex:1;overflow-y:auto}
+.nav-section{font-size:10px;font-weight:600;color:var(--muted);padding:10px 16px 4px;letter-spacing:.07em;text-transform:uppercase}
+.nav-item{display:flex;align-items:center;gap:10px;padding:9px 16px;font-size:13px;color:#555;cursor:pointer;border-left:3px solid transparent;transition:all .1s;user-select:none}
+.nav-item:hover{background:var(--surface2);color:var(--text)}
+.nav-item.active{background:var(--accent-bg);color:var(--accent);border-left-color:var(--accent);font-weight:500}
+.nav-item i{font-size:17px}
+.nav-badge{background:var(--accent);color:#fff;font-size:10px;font-weight:600;border-radius:99px;padding:1px 6px;margin-left:auto}
+
+/* Profile switcher (bottom of sidebar) */
+.profile-switcher{border-top:1px solid var(--border);padding:10px 12px}
+.ps-label{font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+.ps-select{display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;cursor:pointer;position:relative}
+.ps-avatar{width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#f09433,#dc2743,#bc1888);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.ps-avatar i{color:#fff;font-size:11px}
+.ps-name{font-size:12px;font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ps-handle{font-size:10px;color:var(--muted)}
+.ps-caret{font-size:14px;color:var(--muted);flex-shrink:0}
+.ps-dropdown{position:absolute;bottom:calc(100% + 6px);left:0;right:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);z-index:200;overflow:hidden;display:none}
+.ps-dropdown.open{display:block}
+.ps-option{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;font-size:13px;transition:background .1s}
+.ps-option:hover{background:var(--surface2)}
+.ps-option.current{background:var(--accent-bg);color:var(--accent);font-weight:500}
+.ps-option i.check{font-size:14px;color:var(--accent);margin-left:auto}
+
+/* ── Main area ── */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.topbar{padding:0 24px;height:56px;display:flex;align-items:center;justify-content:space-between;background:var(--surface);border-bottom:1px solid var(--border);flex-shrink:0}
+.topbar-title{font-size:16px;font-weight:600}
+.topbar-actions{display:flex;gap:8px}
+.content{flex:1;overflow-y:auto;padding:20px 24px}
+.view{display:none}.view.active{display:block}
+
+/* ── Buttons ── */
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 16px;font-size:13px;border-radius:var(--radius);cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:500;transition:background .1s;white-space:nowrap}
+.btn:hover{background:var(--surface2)}
+.btn-primary{background:var(--accent);color:#fff;border-color:var(--accent)}.btn-primary:hover{opacity:.9;background:var(--accent)}
+.btn-danger{background:var(--danger-bg);color:var(--danger-text);border-color:#fca5a5}.btn-danger:hover{background:#fecaca}
+.btn i{font-size:15px}
+.icon-btn{width:30px;height:30px;border-radius:6px;border:1px solid var(--border);background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#666;transition:all .1s;flex-shrink:0}
+.icon-btn:hover{background:var(--surface2);color:var(--text)}
+.icon-btn.danger:hover{background:var(--danger-bg);color:var(--danger-text);border-color:#fca5a5}
+.icon-btn i{font-size:15px}
+
+/* ── Forms ── */
+.form-label{display:block;font-size:12px;color:#666;margin-bottom:5px;font-weight:500}
+.form-input{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:13px;background:var(--surface);color:var(--text);transition:border-color .1s}
+.form-input:focus{outline:none;border-color:var(--accent)}
+textarea.form-input{resize:vertical;min-height:72px}
+.form-group{margin-bottom:14px}
+.form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form-row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+
+/* ── Cards / Queue ── */
+.section-title{font-size:13px;font-weight:600;margin-bottom:10px}
+.upload-zone{border:2px dashed var(--border);border-radius:12px;padding:28px 20px;text-align:center;cursor:pointer;transition:all .15s;margin-bottom:16px;display:block}
+.upload-zone:hover,.upload-zone.drag{border-color:var(--accent);background:var(--accent-bg)}
+.upload-zone i{font-size:30px;color:var(--muted);display:block;margin-bottom:8px}
+.upload-zone p{font-size:14px;color:#555;margin-bottom:4px}
+.upload-zone span{font-size:12px;color:var(--muted)}
+input[type=file]{display:none}
+.queue-list{display:flex;flex-direction:column;gap:8px}
+.q-card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start;transition:border-color .1s}
+.q-card:hover{border-color:var(--border-strong)}
+.q-thumb{width:56px;height:56px;border-radius:6px;background:var(--surface2);display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;position:relative}
+.q-thumb video{width:100%;height:100%;object-fit:cover}
+.q-thumb .upload-progress{position:absolute;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:700;border-radius:6px}
+.q-info{flex:1;min-width:0}
+.q-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:3px}
+.q-meta{font-size:11px;color:var(--muted);margin-bottom:5px}
+.q-caption{font-size:12px;color:#555;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:5px}
+.q-schedule{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--accent);font-weight:500}
+.q-actions{display:flex;gap:6px;align-items:center;flex-shrink:0}
+.badge{font-size:10px;padding:2px 9px;border-radius:99px;font-weight:600;white-space:nowrap}
+.badge-scheduled{background:var(--accent-bg);color:var(--accent-text)}
+.badge-pending{background:var(--warn-bg);color:var(--warn-text)}
+.badge-uploading{background:#ede9fe;color:#5b21b6}
+.badge-posted{background:var(--success-bg);color:var(--success-text)}
+.badge-failed{background:var(--danger-bg);color:var(--danger-text)}
+.badge-publishing{background:#fff7ed;color:#c2410c}
+.badge-disabled{background:#f1f5f9;color:#64748b}
+
+/* ── Stats & calendar ── */
+.stats-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:18px}
+.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.stat-label{font-size:11px;color:var(--muted);margin-bottom:4px}
+.stat-val{font-size:26px;font-weight:700}
+.stat-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.cal-strip{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:18px}
+.cal-day{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 4px;text-align:center}
+.cal-day.today{background:var(--accent-bg);border-color:#93c5fd}
+.cal-day.today .cal-num{color:var(--accent)}
+.cal-name{font-size:10px;color:var(--muted);margin-bottom:4px}
+.cal-num{font-size:14px;font-weight:600}
+.cal-dots{display:flex;justify-content:center;gap:2px;margin-top:4px}
+.cal-dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
+
+/* ── Banners ── */
+.banner{border-radius:8px;padding:10px 14px;font-size:13px;display:flex;align-items:flex-start;gap:8px;line-height:1.5;margin-bottom:12px}
+.banner-warn{background:var(--warn-bg);color:var(--warn-text)}
+.banner-success{background:var(--success-bg);color:var(--success-text)}
+.banner-info{background:var(--accent-bg);color:var(--accent-text)}
+.banner-danger{background:var(--danger-bg);color:var(--danger-text)}
+.banner i{flex-shrink:0;margin-top:1px}
+
+/* ── Modal ── */
+.modal-wrap{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:100}
+.modal{background:var(--surface);border-radius:14px;padding:22px;width:420px;max-height:92vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.2)}
+.modal-lg{width:540px}
+.modal-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+.modal-title{font-size:16px;font-weight:600}
+.modal-footer{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
+.char-count{font-size:11px;color:var(--muted);margin-top:3px}
+
+/* ── Logs ── */
+.log-list{display:flex;flex-direction:column;gap:4px}
+.log-row{display:flex;gap:10px;padding:7px 10px;border-radius:6px;background:var(--surface);border:1px solid var(--border);font-size:12px;align-items:flex-start}
+.log-time{color:var(--muted);white-space:nowrap;flex-shrink:0;font-size:11px}
+.log-level{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;flex-shrink:0;text-transform:uppercase}
+.log-info{background:#dbeafe;color:#1e40af}.log-warn{background:var(--warn-bg);color:var(--warn-text)}.log-error{background:var(--danger-bg);color:var(--danger-text)}
+.log-msg{flex:1;word-break:break-word}
+.log-profile{font-size:10px;color:var(--muted);flex-shrink:0;padding:2px 5px;background:var(--surface2);border-radius:3px}
+
+/* ── Profiles view ── */
+.profile-list{display:flex;flex-direction:column;gap:12px}
+.profile-row{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px 18px;display:flex;gap:14px;align-items:flex-start}
+.profile-row.inactive{opacity:.55}
+.profile-icon{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,#f09433,#dc2743,#bc1888);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.profile-icon i{color:#fff;font-size:19px}
+.profile-details{flex:1}
+.profile-name-line{font-size:14px;font-weight:600;margin-bottom:2px}
+.profile-handle{font-size:13px;color:var(--muted);margin-bottom:6px}
+.profile-meta{display:flex;gap:12px;font-size:12px;color:#555;flex-wrap:wrap}
+.profile-expiry-ok{color:var(--success-text)}
+.profile-expiry-warn{color:var(--warn-text);font-weight:600}
+.profile-expiry-danger{color:var(--danger-text);font-weight:600}
+.profile-actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.token-masked{font-family:monospace;font-size:12px;color:var(--muted)}
+
+/* ── Connect/Settings ── */
+.connect-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:12px}
+.connect-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.step-circle{width:24px;height:24px;border-radius:50%;background:var(--accent-bg);color:var(--accent);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.connect-title{font-size:14px;font-weight:600}
+.connect-body{font-size:13px;color:#555;line-height:1.6}
+.code-pill{background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-family:monospace;font-size:12px;color:#555;margin-top:8px;word-break:break-all}
+
+/* ── Bulk ── */
+.bulk-drop{border:2px dashed var(--border);border-radius:10px;padding:24px;text-align:center;cursor:pointer;transition:all .15s;margin-bottom:12px}
+.bulk-drop:hover,.bulk-drop.drag{border-color:var(--accent);background:var(--accent-bg)}
+.bulk-drop i{font-size:28px;color:var(--muted);display:block;margin-bottom:8px}
+.bulk-thumb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px;max-height:160px;overflow-y:auto}
+.bulk-thumb{background:var(--surface2);border-radius:6px;padding:6px;text-align:center;position:relative}
+.bulk-thumb span{font-size:10px;color:var(--muted);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bulk-thumb .rm{position:absolute;top:2px;right:2px;background:var(--danger-bg);color:var(--danger);border:none;border-radius:3px;font-size:10px;cursor:pointer;padding:1px 4px;line-height:1}
+
+/* ── Smart schedule ── */
+.ss-block{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px}
+.ss-block-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.ss-block-title{font-size:13px;font-weight:600}
+.ss-source{background:var(--surface2);border-radius:6px;padding:8px 10px;margin-bottom:6px;display:flex;align-items:center;gap:8px}
+.ss-source select{flex:1;border:none;background:transparent;font-size:13px;color:var(--text)}
+.ss-source select:focus{outline:none}
+
+/* ── Empty state ── */
+.empty-state{text-align:center;padding:48px 20px}
+.empty-state i{font-size:36px;color:var(--muted);display:block;margin-bottom:10px}
+.empty-state p{font-size:14px;color:#666}
+
+/* ── Toast ── */
+#toast{position:fixed;bottom:20px;right:20px;background:var(--text);color:#fff;border-radius:8px;padding:10px 16px;font-size:13px;display:flex;align-items:center;gap:8px;z-index:300;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<!-- ── Login screen ───────────────────────────────────────────────────────── -->
+<div id="login-screen">
+  <div class="login-box">
+    <div class="login-logo">
+      <div class="login-mark"><i class="ti ti-brand-instagram"></i></div>
+      <div><div class="login-name">PostQueue</div><div class="login-sub">Instagram Scheduler</div></div>
+    </div>
+    <div id="login-error"></div>
+    <div class="field-group"><label class="field-label">Username</label><input class="field-input" id="login-user" type="text" placeholder="admin" autocomplete="username" onkeydown="if(event.key==='Enter')doLogin()"></div>
+    <div class="field-group"><label class="field-label">Password</label><input class="field-input" id="login-pass" type="password" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"></div>
+    <button class="btn-full" onclick="doLogin()" id="login-btn">Sign In</button>
+  </div>
+</div>
+
+<!-- ── Profile selection screen ──────────────────────────────────────────── -->
+<div id="profile-screen">
+  <div class="profile-box">
+    <div class="login-logo">
+      <div class="login-mark"><i class="ti ti-brand-instagram"></i></div>
+      <div><div class="login-name">PostQueue</div><div class="login-sub">Select your workspace</div></div>
+    </div>
+    <div id="profile-grid" class="profile-grid"></div>
+    <button class="btn-full" style="margin-top:18px" onclick="confirmProfileSelection()">Enter workspace</button>
+  </div>
+</div>
+
+<!-- ── App shell ──────────────────────────────────────────────────────────── -->
+<div id="app">
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-mark"><i class="ti ti-brand-instagram"></i></div>
+      <div><div class="logo-name">PostQueue</div></div>
+    </div>
+    <nav class="nav">
+      <div class="nav-section">Manage</div>
+      <div class="nav-item active" data-view="queue" onclick="switchView('queue')"><i class="ti ti-stack-2"></i> Queue <span class="nav-badge" id="badge-scheduled" style="display:none"></span></div>
+      <div class="nav-item" data-view="schedule" onclick="switchView('schedule')"><i class="ti ti-calendar"></i> Schedule</div>
+      <div class="nav-item" data-view="bulk" onclick="switchView('bulk')"><i class="ti ti-file-upload"></i> Bulk upload</div>
+      <div class="nav-item" data-view="folders" onclick="switchView('folders')"><i class="ti ti-folder"></i> Folders</div>
+      <div class="nav-item" data-view="smart" onclick="switchView('smart')"><i class="ti ti-wand"></i> Smart schedule</div>
+      <div class="nav-section">Monitor</div>
+      <div class="nav-item" data-view="logs" onclick="switchView('logs')"><i class="ti ti-activity"></i> Logs</div>
+      <div class="nav-section">Setup</div>
+      <div class="nav-item" data-view="profiles" onclick="switchView('profiles')"><i class="ti ti-users"></i> Profiles</div>
+      <div class="nav-item" data-view="settings" onclick="switchView('settings')"><i class="ti ti-settings"></i> Settings</div>
+    </nav>
+    <!-- Profile switcher -->
+    <div class="profile-switcher">
+      <div class="ps-label">Active profile</div>
+      <div class="ps-select" id="ps-select" onclick="toggleProfileDropdown()">
+        <div class="ps-avatar"><i class="ti ti-brand-instagram"></i></div>
+        <div style="flex:1;min-width:0">
+          <div class="ps-name" id="ps-name">Loading…</div>
+          <div class="ps-handle" id="ps-handle"></div>
+        </div>
+        <i class="ti ti-chevron-up ps-caret"></i>
+        <div class="ps-dropdown" id="ps-dropdown"></div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <span class="topbar-title" id="topbar-title">Queue</span>
+      <div class="topbar-actions">
+        <label class="btn" for="file-input" style="cursor:pointer"><i class="ti ti-upload"></i> Add video</label>
+        <input type="file" id="file-input" accept="video/mp4,video/quicktime,video/mov" multiple onchange="handleFiles(this.files)">
+        <button class="btn" onclick="doLogout()"><i class="ti ti-logout"></i></button>
+      </div>
+    </div>
+
+    <div class="content">
+
+      <!-- Queue -->
+      <div class="view active" id="view-queue">
+        <label class="upload-zone" for="file-input" ondragover="handleDrag(event,true)" ondragleave="handleDrag(event,false)" ondrop="handleDrop(event)">
+          <i class="ti ti-video-plus"></i>
+          <p>Drag videos here or <strong>browse files</strong></p>
+          <span>MP4, MOV · max 4 GB · uploaded to Cloudinary automatically</span>
+        </label>
+        <div class="queue-list" id="queue-list">
+          <div class="empty-state" id="empty-state"><i class="ti ti-playlist"></i><p>No videos yet. Add one above.</p></div>
+        </div>
+      </div>
+
+      <!-- Schedule -->
+      <div class="view" id="view-schedule">
+        <div class="stats-grid" id="stats-grid">
+          <div class="stat-card"><div class="stat-label">Scheduled</div><div class="stat-val" id="s-scheduled">–</div></div>
+          <div class="stat-card"><div class="stat-label">Posted</div><div class="stat-val" id="s-posted">–</div></div>
+          <div class="stat-card"><div class="stat-label">Failed</div><div class="stat-val" id="s-failed">–</div></div>
+          <div class="stat-card"><div class="stat-label">Pending</div><div class="stat-val" id="s-pending">–</div></div>
+          <div class="stat-card"><div class="stat-label">Total</div><div class="stat-val" id="s-total">–</div></div>
+        </div>
+        <div id="next-post-banner" style="display:none" class="banner banner-info"></div>
+        <div class="cal-strip" id="cal-strip"></div>
+        <div class="queue-list" id="scheduled-list"></div>
+      </div>
+
+      <!-- Bulk upload -->
+      <div class="view" id="view-bulk">
+        <div style="max-width:520px">
+          <div class="section-title">Bulk upload &amp; schedule</div>
+          <div class="bulk-drop" id="bulk-drop" onclick="document.getElementById('bulk-input').click()" ondragover="handleBulkDrag(event,true)" ondragleave="handleBulkDrag(event,false)" ondrop="handleBulkDrop(event)">
+            <i class="ti ti-files"></i><p style="font-size:13px;color:#555">Drop multiple videos or click to browse</p>
+          </div>
+          <input type="file" id="bulk-input" accept="video/*" multiple onchange="handleBulkFiles(this.files)">
+          <div id="bulk-preview-wrap" style="display:none">
+            <div class="section-title">Preview (<span id="bulk-count">0</span> videos)</div>
+            <div class="bulk-thumb-grid" id="bulk-thumbs"></div>
+            <button class="btn" style="margin-top:8px;font-size:12px" onclick="clearBulk()"><i class="ti ti-trash"></i> Clear</button>
+          </div>
+          <div class="section-title" style="margin-top:16px">Schedule options</div>
+          <div class="form-row">
+            <div class="form-group"><label class="form-label">Start date</label><input class="form-input" type="date" id="bulk-date"></div>
+            <div class="form-group"><label class="form-label">Start time (IST)</label><input class="form-input" type="time" id="bulk-time" value="09:00"></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label class="form-label">Interval (minutes)</label><input class="form-input" type="number" id="bulk-interval" value="2" min="1"></div>
+            <div class="form-group"><label class="form-label">Post type</label><select class="form-input" id="bulk-type"><option value="reel">Reel</option><option value="feed">Feed video</option></select></div>
+          </div>
+          <div class="form-group"><label class="form-label">Caption (applied to all)</label><textarea class="form-input" id="bulk-caption" rows="2" placeholder="Optional caption for all videos…"></textarea></div>
+          <div class="form-group"><label class="form-label">Hashtags (applied to all)</label><input class="form-input" id="bulk-hashtags" placeholder="#reels #explore"></div>
+          <div style="display:flex;gap:8px;margin-top:4px">
+            <button class="btn btn-primary" style="flex:1" onclick="submitBulk()"><i class="ti ti-calendar-check"></i> Upload &amp; Schedule</button>
+          </div>
+          <div id="bulk-banner" style="display:none;margin-top:12px" class="banner"></div>
+        </div>
+      </div>
+
+      <!-- Logs -->
+      <div class="view" id="view-logs">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <div class="section-title" style="margin-bottom:0">Activity log — <span id="ps-name-logs"></span></div>
+          <button class="btn" onclick="loadLogs()"><i class="ti ti-refresh"></i> Refresh</button>
+        </div>
+        <div id="log-list" class="log-list"><div class="empty-state"><i class="ti ti-activity"></i><p>No logs yet.</p></div></div>
+      </div>
+
+      <!-- Profiles management -->
+      <div class="view" id="view-profiles">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
+          <div class="section-title" style="margin-bottom:0">Instagram Profiles</div>
+          <button class="btn btn-primary" onclick="openAddProfile()"><i class="ti ti-plus"></i> Add profile</button>
+        </div>
+        <div class="profile-list" id="profiles-list"></div>
+      </div>
+
+      <!-- Settings -->
+      <div class="view" id="view-settings">
+        <div style="max-width:480px">
+          <div class="connect-card">
+            <div class="connect-head"><div class="step-circle"><i class="ti ti-lock" style="font-size:11px"></i></div><div class="connect-title">Change password</div></div>
+            <div class="form-group"><label class="form-label">Current password</label><input class="form-input" type="password" id="pw-current" placeholder="Current password"></div>
+            <div class="form-group"><label class="form-label">New password</label><input class="form-input" type="password" id="pw-new" placeholder="Min 8 characters"></div>
+            <button class="btn btn-primary" onclick="changePassword()"><i class="ti ti-check"></i> Update password</button>
+            <div id="pw-banner" style="display:none;margin-top:10px" class="banner"></div>
+          </div>
+          <div class="connect-card">
+            <div class="connect-head"><div class="step-circle"><i class="ti ti-heart-rate-monitor" style="font-size:11px"></i></div><div class="connect-title">System health</div></div>
+            <div id="health-info" style="font-size:13px;color:#555;line-height:1.8">Checking…</div>
+            <button class="btn" style="margin-top:10px" onclick="loadHealthInfo()"><i class="ti ti-refresh"></i> Refresh</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Folders -->
+      <div class="view" id="view-folders">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div class="section-title" style="margin-bottom:0">Video folders — <span id="ps-name-folders"></span></div>
+          <button class="btn btn-primary" onclick="openNewFolderModal()"><i class="ti ti-folder-plus"></i> New folder</button>
+        </div>
+        <div id="folders-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px"></div>
+      </div>
+
+      <!-- Smart schedule -->
+      <div class="view" id="view-smart">
+        <div style="max-width:600px">
+          <div class="section-title">Smart schedule — <span id="ps-name-smart"></span></div>
+          <div class="form-row" style="margin-top:10px">
+            <div class="form-group"><label class="form-label">Start date</label><input class="form-input" type="date" id="ss-start"></div>
+            <div class="form-group"><label class="form-label">Days to schedule</label><input class="form-input" type="number" id="ss-days" value="30" min="1" max="365"></div>
+          </div>
+          <div class="form-group"><label class="form-label">Caption pool (separate by blank line or ---)</label><textarea class="form-input" id="ss-captions" rows="4" placeholder="Caption 1&#10;---&#10;Caption 2&#10;---&#10;Caption 3" oninput="updateCaptionCount()"></textarea><div class="char-count" id="ss-caption-count"></div></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <div class="section-title" style="margin-bottom:0">Time blocks</div>
+            <button class="btn" onclick="addSmartBlock()"><i class="ti ti-plus"></i> Add block</button>
+          </div>
+          <div id="ss-blocks"></div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn btn-primary" style="flex:1" onclick="generateSmartSchedule()"><i class="ti ti-wand"></i> Generate schedule</button>
+          </div>
+          <div id="ss-result" style="display:none;margin-top:10px" class="banner banner-success"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- Schedule modal -->
+<div class="modal-wrap" id="schedule-modal" style="display:none" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="modal-header"><span class="modal-title">Schedule video</span><button class="icon-btn" onclick="closeModal()"><i class="ti ti-x"></i></button></div>
+    <div class="form-group"><label class="form-label">Caption</label><textarea class="form-input" id="m-caption" rows="3" oninput="updateCharCount()"></textarea><div class="char-count" id="char-count">0 / 2200</div></div>
+    <div class="form-group"><label class="form-label">Hashtags</label><input class="form-input" id="m-hashtags" placeholder="#reels #explore #trending"></div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Date</label><input class="form-input" type="date" id="m-date"></div>
+      <div class="form-group"><label class="form-label">Time (IST)</label><input class="form-input" type="time" id="m-time" value="09:00"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Post type</label><select class="form-input" id="m-type"><option value="reel">Reel</option><option value="feed">Feed video</option></select></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="confirmSchedule()"><i class="ti ti-calendar-check"></i> Save</button></div>
+  </div>
+</div>
+
+<!-- Add/Edit Profile modal -->
+<div class="modal-wrap" id="profile-modal" style="display:none" onclick="if(event.target===this)closeProfileModal()">
+  <div class="modal modal-lg">
+    <div class="modal-header"><span class="modal-title" id="profile-modal-title">Add Instagram Profile</span><button class="icon-btn" onclick="closeProfileModal()"><i class="ti ti-x"></i></button></div>
+    <div class="banner banner-warn"><i class="ti ti-alert-triangle"></i><span>Access tokens are encrypted and stored securely. They are never displayed after saving.</span></div>
+    <input type="hidden" id="pm-id">
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Profile name</label><input class="form-input" id="pm-name" placeholder="Vilena"></div>
+      <div class="form-group"><label class="form-label">Instagram username</label><input class="form-input" id="pm-username" placeholder="myskinvilena"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Instagram Business Account ID</label><input class="form-input" id="pm-account-id" placeholder="17841400000000000"></div>
+    <div class="form-group"><label class="form-label">Access Token</label><input class="form-input" id="pm-token" type="password" placeholder="EAABsbCS… (required when creating; required when updating)"><div style="font-size:11px;color:var(--muted);margin-top:3px">Token is encrypted with AES-256-GCM before storage. It cannot be retrieved after saving.</div></div>
+    <div class="form-group"><label class="form-label">Token expires (optional — auto-populated on Test Token)</label><input class="form-input" id="pm-expires" type="datetime-local"></div>
+    <div id="pm-banner" style="display:none;margin-top:8px" class="banner"></div>
+    <div class="modal-footer">
+      <button class="btn" onclick="testProfileToken()" id="pm-test-btn"><i class="ti ti-plug"></i> Test token</button>
+      <button class="btn" onclick="closeProfileModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveProfile()" id="pm-save-btn"><i class="ti ti-device-floppy"></i> Save profile</button>
+    </div>
+  </div>
+</div>
+
+<!-- Folder detail modal -->
+<div class="modal-wrap" id="folder-modal" style="display:none" onclick="if(event.target===this)document.getElementById('folder-modal').style.display='none'">
+  <div class="modal modal-lg">
+    <div class="modal-header"><span class="modal-title" id="folder-modal-title">Folder</span><button class="icon-btn" onclick="document.getElementById('folder-modal').style.display='none'"><i class="ti ti-x"></i></button></div>
+    <div id="folder-modal-body"></div>
+  </div>
+</div>
+
+<div id="toast"><i class="ti ti-circle-check" id="toast-icon"></i><span id="toast-msg"></span></div>
+
+<script>
+'use strict';
+
+// ── State ──────────────────────────────────────────────────────────────────────
+let token         = localStorage.getItem('pq_token') || '';
+let activeProfileId = parseInt(localStorage.getItem('pq_profile') || '0', 10);
+let allProfiles   = [];
+let queue         = [];
+let editingId     = null;
+let bulkFiles     = [];
+let smartBlocks   = [];
+let pollTimer     = null;
+let editingProfileId = null;
+
+// ── Auth headers — always includes X-Profile-ID for profile-scoped routes ─────
+function authHeaders() {
+  const h = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+  if (activeProfileId) h['X-Profile-ID'] = String(activeProfileId);
+  return h;
+}
+
+// ── API helpers ────────────────────────────────────────────────────────────────
+async function apiGet(url) {
+  const r = await fetch(url, { headers: authHeaders() });
+  if (r.status === 401) { doLogout(); throw new Error('Unauthorized'); }
+  return r.json();
+}
+async function apiPost(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) });
+  if (r.status === 401) { doLogout(); throw new Error('Unauthorized'); }
+  return r.json();
+}
+async function apiPut(url, body) {
+  const r = await fetch(url, { method: 'PUT', headers: authHeaders(), body: JSON.stringify(body) });
+  if (r.status === 401) { doLogout(); throw new Error('Unauthorized'); }
+  return r.json();
+}
+async function apiDelete(url) {
+  const r = await fetch(url, { method: 'DELETE', headers: authHeaders() });
+  if (r.status === 401) { doLogout(); throw new Error('Unauthorized'); }
+  return r.json();
+}
+
+// ── Login ──────────────────────────────────────────────────────────────────────
+async function doLogin() {
+  const username = document.getElementById('login-user').value.trim();
+  const password = document.getElementById('login-pass').value;
+  const errEl    = document.getElementById('login-error');
+  const btn      = document.getElementById('login-btn');
+  errEl.style.display = 'none';
+  btn.textContent = 'Signing in…';
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const d = await res.json();
+    if (!d.ok) { errEl.textContent = d.error; errEl.style.display = 'block'; return; }
+    token = d.token;
+    localStorage.setItem('pq_token', token);
+    await showProfileSelection();
+  } catch (e) {
+    errEl.textContent = 'Connection error — is the server running?';
+    errEl.style.display = 'block';
+  } finally {
+    btn.textContent = 'Sign In';
+    btn.disabled = false;
+  }
+}
+
+// ── Profile selection screen ───────────────────────────────────────────────────
+async function showProfileSelection() {
+  document.getElementById('login-screen').style.display = 'none';
+  document.getElementById('app').style.display = 'none';
+
+  const profiles = await apiGet('/api/profiles');
+  allProfiles = profiles.filter(p => p.is_active);
+
+  if (allProfiles.length === 0) {
+    // No profiles yet — go straight to app and open profiles view
+    activeProfileId = 0;
+    showApp();
+    switchView('profiles');
+    showToast('No profiles yet — add one to get started', true);
+    return;
+  }
+
+  if (allProfiles.length === 1) {
+    // Auto-select if only one profile
+    activeProfileId = allProfiles[0].id;
+    localStorage.setItem('pq_profile', activeProfileId);
+    showApp();
+    return;
+  }
+
+  // Show selection screen
+  const grid = document.getElementById('profile-grid');
+  grid.innerHTML = '';
+  allProfiles.forEach(p => {
+    const selected = p.id === activeProfileId;
+    const card = document.createElement('div');
+    card.className = `profile-card${selected ? ' selected' : ''}`;
+    card.dataset.id = p.id;
+    card.innerHTML = `
+      <div class="profile-avatar"><i class="ti ti-brand-instagram"></i></div>
+      <div>
+        <div class="profile-card-name">${esc(p.name)}</div>
+        <div class="profile-card-handle">@${esc(p.username)}</div>
+      </div>
+      <i class="ti ti-circle-check profile-card-check"></i>`;
+    card.onclick = () => {
+      grid.querySelectorAll('.profile-card').forEach(c => c.classList.remove('selected'));
+      card.classList.add('selected');
+      activeProfileId = p.id;
+    };
+    grid.appendChild(card);
+  });
+
+  // Pre-select first if nothing saved
+  if (!activeProfileId && allProfiles.length) {
+    grid.querySelector('.profile-card').classList.add('selected');
+    activeProfileId = allProfiles[0].id;
+  }
+
+  document.getElementById('profile-screen').style.display = 'flex';
+}
+
+function confirmProfileSelection() {
+  if (!activeProfileId) { showToast('Select a profile first', true); return; }
+  localStorage.setItem('pq_profile', activeProfileId);
+  document.getElementById('profile-screen').style.display = 'none';
+  showApp();
+}
+
+// ── App init ───────────────────────────────────────────────────────────────────
+function showApp() {
+  document.getElementById('login-screen').style.display = 'none';
+  document.getElementById('profile-screen').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  initApp();
+}
+
+async function initApp() {
+  // Load all profiles for switcher
+  try {
+    const all = await apiGet('/api/profiles');
+    allProfiles = all;
+  } catch (_) {}
+  renderProfileSwitcher();
+  await loadQueue();
+  await loadLogs(true);
+  loadFolders();
+  initBulk();
+  initSmart();
+  loadHealthInfo();
+  startPoll();
+  document.getElementById('bulk-date').value = todayStr();
+  document.getElementById('ss-start').value  = todayStr();
+}
+
+function startPoll() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    await loadQueue(true);
+    if (document.getElementById('view-schedule').classList.contains('active')) renderScheduleView();
+    if (document.getElementById('view-logs').classList.contains('active')) loadLogs(true);
+  }, 15000);
+}
+
+function doLogout() {
+  token = '';
+  activeProfileId = 0;
+  localStorage.removeItem('pq_token');
+  localStorage.removeItem('pq_profile');
+  if (pollTimer) clearInterval(pollTimer);
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('profile-screen').style.display = 'none';
+  document.getElementById('login-screen').style.display = 'flex';
+  document.getElementById('login-pass').value = '';
+}
+
+// ── Profile switcher (sidebar) ────────────────────────────────────────────────
+function renderProfileSwitcher() {
+  const active = allProfiles.find(p => p.id === activeProfileId) || allProfiles[0];
+  if (active) {
+    document.getElementById('ps-name').textContent   = active.name;
+    document.getElementById('ps-handle').textContent = `@${active.username}`;
+  }
+
+  const dropdown = document.getElementById('ps-dropdown');
+  dropdown.innerHTML = '';
+  allProfiles.filter(p => p.is_active).forEach(p => {
+    const opt = document.createElement('div');
+    opt.className = `ps-option${p.id === activeProfileId ? ' current' : ''}`;
+    opt.innerHTML = `<i class="ti ti-brand-instagram" style="font-size:14px;color:var(--muted)"></i><span style="flex:1">@${esc(p.username)}</span>${p.id === activeProfileId ? '<i class="ti ti-check check"></i>' : ''}`;
+    opt.onclick = (e) => { e.stopPropagation(); switchProfile(p.id); };
+    dropdown.appendChild(opt);
+  });
+}
+
+function toggleProfileDropdown() {
+  document.getElementById('ps-dropdown').classList.toggle('open');
+}
+
+document.addEventListener('click', (e) => {
+  if (!document.getElementById('ps-select').contains(e.target))
+    document.getElementById('ps-dropdown').classList.remove('open');
+});
+
+async function switchProfile(profileId) {
+  document.getElementById('ps-dropdown').classList.remove('open');
+  if (profileId === activeProfileId) return;
+  activeProfileId = profileId;
+  localStorage.setItem('pq_profile', profileId);
+  renderProfileSwitcher();
+  // Reload all profile-scoped data
+  await loadQueue();
+  await loadLogs(true);
+  loadFolders();
+  if (document.getElementById('view-schedule').classList.contains('active')) renderScheduleView();
+  updateProfileLabels();
+  showToast(`Switched to @${allProfiles.find(p=>p.id===profileId)?.username || profileId}`);
+}
+
+function updateProfileLabels() {
+  const p = allProfiles.find(x => x.id === activeProfileId);
+  const h = p ? `@${p.username}` : '';
+  const els = ['ps-name-logs','ps-name-folders','ps-name-smart'];
+  els.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = h; });
+}
+
+// ── Navigation ─────────────────────────────────────────────────────────────────
+function switchView(v) {
+  document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  document.getElementById('view-' + v).classList.add('active');
+  document.querySelector(`[data-view="${v}"]`).classList.add('active');
+  const titles = { queue:'Queue', schedule:'Schedule', bulk:'Bulk upload', folders:'Folders', smart:'Smart schedule', logs:'Activity log', profiles:'Profiles', settings:'Settings' };
+  document.getElementById('topbar-title').textContent = titles[v] || v;
+  if (v === 'schedule')  renderScheduleView();
+  if (v === 'logs')      loadLogs();
+  if (v === 'profiles')  loadProfilesView();
+  if (v === 'settings')  loadHealthInfo();
+  if (v === 'folders')   loadFolders();
+  updateProfileLabels();
+}
+
+// ── Queue ──────────────────────────────────────────────────────────────────────
+async function loadQueue(silent = false) {
+  try {
+    if (!activeProfileId) return;
+    const data = await apiGet('/api/queue');
+    queue = Array.isArray(data) ? data : [];
+    if (!silent) renderQueue();
+    updateNavBadge();
+  } catch (e) { if (!silent) showToast('Failed to load queue', true); }
+}
+
+function updateNavBadge() {
+  const n   = queue.filter(i => i.status === 'scheduled').length;
+  const el  = document.getElementById('badge-scheduled');
+  el.textContent   = n;
+  el.style.display = n > 0 ? 'inline' : 'none';
+}
+
+function renderQueue() {
+  const list  = document.getElementById('queue-list');
+  const empty = document.getElementById('empty-state');
+  list.querySelectorAll('.q-card').forEach(el => el.remove());
+  if (!queue.length) { empty.style.display = 'block'; return; }
+  empty.style.display = 'none';
+
+  queue.forEach(item => {
+    const card = document.createElement('div');
+    card.className = 'q-card';
+    card.dataset.id = item.id;
+
+    const badges = { uploading:'badge-uploading',pending:'badge-pending',scheduled:'badge-scheduled',posting:'badge-publishing',publishing:'badge-publishing',posted:'badge-posted',failed:'badge-failed' };
+    const badge  = `<span class="badge ${badges[item.status]||'badge-pending'}">${item.status}</span>`;
+    const sched  = item.date ? `<div class="q-schedule"><i class="ti ti-clock" style="font-size:11px"></i> ${item.date} · ${item.time} IST</div>` : '';
+    const cap    = item.caption ? `<div class="q-caption">${esc(item.caption.slice(0,65))}${item.caption.length>65?'…':''}</div>` : '<div class="q-caption" style="color:var(--muted)">No caption</div>';
+    const sizeMB = item.size ? (item.size/1024/1024).toFixed(1)+' MB' : '';
+    const cdBadge = item.cloudinaryUrl ? '<span style="font-size:10px;color:var(--success-text);margin-left:6px"><i class="ti ti-cloud-check" style="font-size:11px;vertical-align:-1px"></i></span>' : '';
+    const canPost = item.cloudinaryUrl && !['posted','publishing'].includes(item.status);
+
+    card.innerHTML = `
+      <div class="q-thumb">
+        ${item.cloudinaryUrl ? `<video src="${item.cloudinaryUrl}" muted preload="metadata" style="width:100%;height:100%;object-fit:cover"></video>` : '<i class="ti ti-video" style="font-size:20px;color:var(--muted)"></i>'}
+        ${item.status==='uploading' ? '<div class="upload-progress">↑</div>' : ''}
+      </div>
+      <div class="q-info">
+        <div class="q-name">${esc(item.name)}${cdBadge}</div>
+        <div class="q-meta">${sizeMB}${sizeMB?' · ':''}${item.type||'reel'}</div>
+        ${cap}${sched}
+        ${item.error ? `<div style="font-size:11px;color:var(--danger-text);margin-top:3px"><i class="ti ti-alert-circle" style="font-size:11px"></i> ${esc(item.error.slice(0,80))}</div>` : ''}
+      </div>
+      <div class="q-actions">
+        ${badge}
+        <button class="icon-btn" onclick="openModal('${item.id}')" title="Schedule"><i class="ti ti-calendar"></i></button>
+        ${canPost ? `<button class="icon-btn" onclick="postNow('${item.id}')" title="Post now"><i class="ti ti-send"></i></button>` : ''}
+        <button class="icon-btn danger" onclick="removeItem('${item.id}')" title="Remove"><i class="ti ti-trash"></i></button>
+      </div>`;
+    list.appendChild(card);
+  });
+}
+
+function handleDrag(e, on) { e.preventDefault(); document.querySelector('.upload-zone').classList.toggle('drag', on); }
+function handleDrop(e)     { e.preventDefault(); document.querySelector('.upload-zone').classList.remove('drag'); handleFiles(e.dataTransfer.files); }
+
+function handleFiles(files) {
+  Array.from(files).forEach(file => {
+    if (!file.type.startsWith('video/')) return;
+    const id  = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const item = { id, name: file.name, size: file.size, status: 'uploading', caption:'', hashtags:'', date:'', time:'09:00', type:'reel', profileId: activeProfileId, profile_id: activeProfileId };
+    queue.unshift(item);
+    renderQueue();
+    uploadToServer(file, id);
+  });
+  document.getElementById('file-input').value = '';
+}
+
+async function uploadToServer(file, id) {
+  const formData = new FormData();
+  formData.append('video', file);
+  try {
+    const r = await fetch('/api/upload', { method:'POST', headers:{ 'Authorization':`Bearer ${token}` }, body: formData });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error);
+    const item = queue.find(i => i.id === id);
+    if (item) {
+      item.cloudinaryUrl = d.url;
+      item.status        = 'pending';
+      await saveItemToServer(item);
+    }
+    renderQueue();
+    showToast('Video uploaded to Cloudinary ✓');
+  } catch (e) {
+    const item = queue.find(i => i.id === id);
+    if (item) { item.status = 'failed'; item.error = e.message; }
+    renderQueue();
+    showToast(`Upload failed: ${e.message}`, true);
+  }
+}
+
+async function saveItemToServer(item) {
+  try {
+    const payload = { ...item, profile_id: activeProfileId };
+    await apiPost('/api/queue', payload);
+  } catch (_) {}
+}
+
+async function removeItem(id) {
+  if (!confirm('Remove this item from the queue?')) return;
+  try {
+    await apiDelete(`/api/queue/${id}`);
+    queue = queue.filter(i => i.id !== id);
+    renderQueue();
+    updateNavBadge();
+  } catch (e) { showToast(`Delete failed: ${e.message}`, true); }
+}
+
+// ── Schedule modal ─────────────────────────────────────────────────────────────
+function openModal(id) {
+  editingId   = id;
+  const item  = queue.find(i => i.id === id);
+  if (!item) return;
+  document.getElementById('m-caption').value  = item.caption  || '';
+  document.getElementById('m-hashtags').value = item.hashtags || '';
+  document.getElementById('m-date').value     = item.date     || todayStr();
+  document.getElementById('m-time').value     = item.time     || '09:00';
+  document.getElementById('m-type').value     = item.type     || 'reel';
+  updateCharCount();
+  document.getElementById('schedule-modal').style.display = 'flex';
+}
+function closeModal() { document.getElementById('schedule-modal').style.display = 'none'; editingId = null; }
+function updateCharCount() {
+  const c = document.getElementById('m-caption').value.length + document.getElementById('m-hashtags').value.length;
+  document.getElementById('char-count').textContent = `${c} / 2200`;
+}
+
+async function confirmSchedule() {
+  const item = queue.find(i => i.id === editingId);
+  if (!item) return;
+  item.caption  = document.getElementById('m-caption').value;
+  item.hashtags = document.getElementById('m-hashtags').value;
+  item.date     = document.getElementById('m-date').value;
+  item.time     = document.getElementById('m-time').value;
+  item.type     = document.getElementById('m-type').value;
+  item.status   = item.cloudinaryUrl ? 'scheduled' : 'pending';
+  await saveItemToServer(item);
+  closeModal();
+  renderQueue();
+  updateNavBadge();
+  showToast(`Scheduled for ${item.date} at ${item.time} IST`);
+}
+
+async function postNow(id) {
+  if (!confirm('Post this video to Instagram now?')) return;
+  try {
+    // Note: server uses item.profile_id — not the X-Profile-ID header
+    const r = await fetch(`/api/post/${id}`, { method:'POST', headers: authHeaders() });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error);
+    const item = queue.find(i => i.id === id);
+    if (item) item.status = 'publishing';
+    renderQueue();
+    showToast(d.message || 'Posting started — check queue for status');
+  } catch (e) { showToast(`Post failed: ${e.message}`, true); }
+}
+
+// ── Schedule view ──────────────────────────────────────────────────────────────
+async function renderScheduleView() {
+  try {
+    const stats = await apiGet('/api/queue/stats');
+    document.getElementById('s-scheduled').textContent = stats.scheduled ?? '–';
+    document.getElementById('s-posted').textContent    = stats.posted    ?? '–';
+    document.getElementById('s-failed').textContent    = stats.failed    ?? '–';
+    document.getElementById('s-pending').textContent   = stats.pending   ?? '–';
+    document.getElementById('s-total').textContent     = stats.total     ?? '–';
+  } catch (_) {}
+
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const today = new Date();
+  const strip = document.getElementById('cal-strip');
+  strip.innerHTML = '';
+  for (let i = 0; i < 7; i++) {
+    const d   = new Date(today); d.setDate(today.getDate() + i);
+    const ds  = d.toISOString().slice(0, 10);
+    const n   = queue.filter(q => q.date === ds && q.status === 'scheduled').length;
+    const div = document.createElement('div');
+    div.className = `cal-day${i===0?' today':''}`;
+    div.innerHTML = `<div class="cal-name">${days[d.getDay()]}</div><div class="cal-num">${d.getDate()}</div><div class="cal-dots">${'<div class="cal-dot"></div>'.repeat(Math.min(n,5))}</div>`;
+    strip.appendChild(div);
+  }
+
+  // Next post banner
+  const upcoming = queue.filter(i => i.status === 'scheduled' && i.date && i.time).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  const banner   = document.getElementById('next-post-banner');
+  if (upcoming.length) {
+    banner.style.display = 'flex';
+    banner.innerHTML = `<i class="ti ti-clock"></i> Next: <strong>${upcoming[0].name.slice(0,30)}</strong> on ${upcoming[0].date} at ${upcoming[0].time} IST`;
+  } else {
+    banner.style.display = 'none';
+  }
+
+  const sl = document.getElementById('scheduled-list');
+  const scheduled = queue.filter(i => i.status === 'scheduled').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  sl.innerHTML = '';
+  if (!scheduled.length) {
+    sl.innerHTML = '<div class="empty-state"><i class="ti ti-calendar-off"></i><p>No scheduled posts for this profile.</p></div>';
+    return;
+  }
+  scheduled.forEach(item => {
+    const card = document.createElement('div');
+    card.className = 'q-card';
+    card.innerHTML = `
+      <div class="q-thumb">${item.cloudinaryUrl ? `<video src="${item.cloudinaryUrl}" muted preload="metadata" style="width:100%;height:100%;object-fit:cover"></video>` : '<i class="ti ti-video" style="font-size:18px;color:var(--muted)"></i>'}</div>
+      <div class="q-info">
+        <div class="q-name">${esc(item.name)}</div>
+        <div class="q-caption">${esc((item.caption||'No caption').slice(0,60))}</div>
+        <div class="q-schedule"><i class="ti ti-clock" style="font-size:11px"></i> ${item.date} · ${item.time} IST · ${item.type}</div>
+      </div>
+      <div class="q-actions">
+        <span class="badge badge-scheduled">Scheduled</span>
+        <button class="icon-btn" onclick="postNow('${item.id}')" title="Post now"><i class="ti ti-send"></i></button>
+      </div>`;
+    sl.appendChild(card);
+  });
+}
+
+// ── Bulk upload ────────────────────────────────────────────────────────────────
+function initBulk() { document.getElementById('bulk-date').value = todayStr(); }
+function handleBulkDrag(e, on) { e.preventDefault(); document.getElementById('bulk-drop').classList.toggle('drag', on); }
+function handleBulkDrop(e)     { e.preventDefault(); document.getElementById('bulk-drop').classList.remove('drag'); handleBulkFiles(e.dataTransfer.files); }
+
+function handleBulkFiles(files) {
+  bulkFiles = bulkFiles.concat(Array.from(files).filter(f => f.type.startsWith('video/')));
+  renderBulkPreview();
+}
+
+function renderBulkPreview() {
+  const wrap = document.getElementById('bulk-preview-wrap');
+  if (!bulkFiles.length) { wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+  document.getElementById('bulk-count').textContent = bulkFiles.length;
+  const grid = document.getElementById('bulk-thumbs');
+  grid.innerHTML = '';
+  bulkFiles.forEach((f, i) => {
+    const d = document.createElement('div');
+    d.className = 'bulk-thumb';
+    d.innerHTML = `<i class="ti ti-video" style="font-size:20px;color:var(--muted);display:block;margin-bottom:2px"></i><span title="${esc(f.name)}">${esc(f.name.slice(0,14))}…</span><button class="rm" onclick="bulkFiles.splice(${i},1);renderBulkPreview()">✕</button>`;
+    grid.appendChild(d);
+  });
+}
+
+function clearBulk() { bulkFiles = []; renderBulkPreview(); document.getElementById('bulk-input').value = ''; }
+
+async function submitBulk() {
+  if (!bulkFiles.length) { showToast('No videos selected', true); return; }
+  const startDate = document.getElementById('bulk-date').value;
+  const startTime = document.getElementById('bulk-time').value;
+  const interval  = parseInt(document.getElementById('bulk-interval').value) || 2;
+  const type      = document.getElementById('bulk-type').value;
+  const caption   = document.getElementById('bulk-caption').value.trim();
+  const hashtags  = document.getElementById('bulk-hashtags').value.trim();
+
+  if (!startDate || !startTime) { showToast('Set start date and time', true); return; }
+
+  const banner = document.getElementById('bulk-banner');
+  banner.className = 'banner banner-info'; banner.style.display = 'flex';
+  banner.innerHTML = `<i class="ti ti-loader"></i> Uploading ${bulkFiles.length} videos…`;
+
+  let ok = 0, fail = 0;
+  for (let i = 0; i < bulkFiles.length; i++) {
+    const file = bulkFiles[i];
+    const { date, time } = addMinutes(startDate, startTime, i * interval);
+    try {
+      const fd = new FormData(); fd.append('video', file);
+      const r  = await fetch('/api/upload', { method:'POST', headers:{'Authorization':`Bearer ${token}`}, body: fd });
+      const d  = await r.json();
+      if (!d.ok) throw new Error(d.error);
+      const item = {
+        id:           Math.random().toString(36).slice(2) + Date.now().toString(36) + i,
+        name:         file.name,
+        size:         file.size,
+        cloudinaryUrl: d.url,
+        caption, hashtags, date, time, type,
+        status:       'scheduled',
+        profile_id:   activeProfileId,
+      };
+      await apiPost('/api/queue', item);
+      ok++;
+      banner.innerHTML = `<i class="ti ti-loader"></i> Uploaded ${ok}/${bulkFiles.length}…`;
+    } catch (e) { fail++; }
+  }
+
+  await loadQueue(true);
+  banner.className = fail ? 'banner banner-warn' : 'banner banner-success';
+  banner.innerHTML = `<i class="ti ti-circle-check"></i> Done — ${ok} scheduled${fail ? `, ${fail} failed` : ''}`;
+  if (!fail) clearBulk();
+}
+
+function addMinutes(dateStr, timeStr, totalMins) {
+  const [h, m] = timeStr.split(':').map(Number);
+  const total  = h * 60 + m + totalMins;
+  const dObj   = new Date(dateStr + 'T00:00:00');
+  dObj.setDate(dObj.getDate() + Math.floor(total / (60 * 24)));
+  const hh = String(Math.floor((total % (60 * 24)) / 60)).padStart(2, '0');
+  const mm = String(total % 60).padStart(2, '0');
+  return { date: dObj.toISOString().slice(0, 10), time: `${hh}:${mm}` };
+}
+
+// ── Logs ───────────────────────────────────────────────────────────────────────
+let logsData = [];
+async function loadLogs(silent = false) {
+  try {
+    if (!activeProfileId) return;
+    const data = await apiGet('/api/logs?limit=200');
+    logsData   = Array.isArray(data) ? data : [];
+    if (!silent) renderLogs();
+  } catch (_) {}
+}
+
+function renderLogs() {
+  const list = document.getElementById('log-list');
+  if (!logsData.length) { list.innerHTML = '<div class="empty-state"><i class="ti ti-activity"></i><p>No logs yet for this profile.</p></div>'; return; }
+  list.innerHTML = logsData.map(log => {
+    const t   = (log.created_at || '').slice(11, 19);
+    const lvl = log.level || 'info';
+    return `<div class="log-row">
+      <span class="log-time">${t}</span>
+      <span class="log-level log-${lvl}">${lvl}</span>
+      <span class="log-msg">${esc(log.message)}</span>
+    </div>`;
+  }).join('');
+}
+
+// ── Profiles management ────────────────────────────────────────────────────────
+async function loadProfilesView() {
+  try {
+    const profiles = await apiGet('/api/profiles');
+    allProfiles    = profiles;
+    renderProfileSwitcher();
+    const list = document.getElementById('profiles-list');
+    if (!profiles.length) {
+      list.innerHTML = '<div class="empty-state"><i class="ti ti-users"></i><p>No profiles yet. Add one to get started.</p></div>';
+      return;
+    }
+    list.innerHTML = '';
+    profiles.forEach(p => {
+      let expiryHtml = '';
+      if (p.token_expires_at) {
+        const days = Math.floor((new Date(p.token_expires_at) - Date.now()) / 86400000);
+        const cls  = days <= 2 ? 'profile-expiry-danger' : days <= 7 ? 'profile-expiry-warn' : 'profile-expiry-ok';
+        expiryHtml = `<span class="${cls}"><i class="ti ti-clock" style="font-size:11px;vertical-align:-1px"></i> ${days > 0 ? `Expires in ${days}d` : 'Expired'}</span>`;
+      } else {
+        expiryHtml = `<span style="color:var(--muted)"><i class="ti ti-clock" style="font-size:11px;vertical-align:-1px"></i> Expiry unknown</span>`;
+      }
+      const row = document.createElement('div');
+      row.className = `profile-row${p.is_active ? '' : ' inactive'}`;
+      row.innerHTML = `
+        <div class="profile-icon"><i class="ti ti-brand-instagram"></i></div>
+        <div class="profile-details">
+          <div class="profile-name-line">${esc(p.name)}${!p.is_active ? '<span class="profile-disabled-tag">Disabled</span>' : ''}</div>
+          <div class="profile-handle">@${esc(p.username)}</div>
+          <div class="profile-meta">
+            <span><i class="ti ti-id" style="font-size:11px;vertical-align:-1px"></i> ${esc(p.instagram_account_id)}</span>
+            <span>${p.hasToken ? '<span style="color:var(--success-text)"><i class="ti ti-lock" style="font-size:11px;vertical-align:-1px"></i> Token set</span>' : '<span style="color:var(--danger-text)"><i class="ti ti-lock-off" style="font-size:11px;vertical-align:-1px"></i> No token</span>'}</span>
+            ${expiryHtml}
+          </div>
+        </div>
+        <div class="profile-actions">
+          <button class="btn" onclick="openEditProfile(${p.id})"><i class="ti ti-edit"></i> Manage</button>
+          <button class="btn" onclick="testProfileTokenById(${p.id})"><i class="ti ti-plug"></i> Test</button>
+          ${p.is_active && p.id !== 1
+            ? `<button class="btn btn-danger" onclick="disableProfile(${p.id})"><i class="ti ti-eye-off"></i></button>`
+            : ''}
+          ${!p.is_active
+            ? `<button class="btn" onclick="enableProfile(${p.id})"><i class="ti ti-eye"></i> Enable</button>`
+            : ''}
+        </div>`;
+      list.appendChild(row);
+    });
+  } catch (e) { showToast('Failed to load profiles: ' + e.message, true); }
+}
+
+function openAddProfile() {
+  editingProfileId = null;
+  document.getElementById('profile-modal-title').textContent = 'Add Instagram Profile';
+  document.getElementById('pm-id').value        = '';
+  document.getElementById('pm-name').value      = '';
+  document.getElementById('pm-username').value  = '';
+  document.getElementById('pm-account-id').value = '';
+  document.getElementById('pm-token').value     = '';
+  document.getElementById('pm-expires').value   = '';
+  document.getElementById('pm-banner').style.display = 'none';
+  document.getElementById('pm-token').placeholder = 'EAABsbCS… (required)';
+  document.getElementById('profile-modal').style.display = 'flex';
+}
+
+function openEditProfile(id) {
+  const p = allProfiles.find(x => x.id === id);
+  if (!p) return;
+  editingProfileId = id;
+  document.getElementById('profile-modal-title').textContent = `Edit — @${p.username}`;
+  document.getElementById('pm-id').value        = p.id;
+  document.getElementById('pm-name').value      = p.name;
+  document.getElementById('pm-username').value  = p.username;
+  document.getElementById('pm-account-id').value = p.instagram_account_id;
+  document.getElementById('pm-token').value     = '';
+  document.getElementById('pm-token').placeholder = 'Leave blank to keep current token — or enter new token';
+  document.getElementById('pm-expires').value  = p.token_expires_at ? p.token_expires_at.slice(0,16) : '';
+  document.getElementById('pm-banner').style.display = 'none';
+  document.getElementById('profile-modal').style.display = 'flex';
+}
+
+function closeProfileModal() {
+  document.getElementById('profile-modal').style.display = 'none';
+  editingProfileId = null;
+}
+
+async function saveProfile() {
+  const name      = document.getElementById('pm-name').value.trim();
+  const username  = document.getElementById('pm-username').value.trim().replace(/^@/, '');
+  const accountId = document.getElementById('pm-account-id').value.trim();
+  const token_raw = document.getElementById('pm-token').value.trim();
+  const expires   = document.getElementById('pm-expires').value;
+  const banner    = document.getElementById('pm-banner');
+
+  if (!name || !username || !accountId)
+    return showBanner(banner, 'Name, username, and account ID are required', 'danger');
+  if (!editingProfileId && !token_raw)
+    return showBanner(banner, 'Access token is required for new profiles', 'danger');
+
+  const payload = {
+    name, username, instagram_account_id: accountId,
+    access_token:     token_raw || undefined,
+    token_expires_at: expires ? new Date(expires).toISOString() : null,
+  };
+
+  try {
+    document.getElementById('pm-save-btn').disabled = true;
+    let res;
+    if (editingProfileId) {
+      // If no token provided on edit, we need to use existing — but API requires it.
+      // If blank on edit, prompt user
+      if (!token_raw) {
+        showBanner(banner, 'Enter the access token to save changes (required to re-encrypt)', 'warn');
+        document.getElementById('pm-save-btn').disabled = false;
+        return;
+      }
+      res = await apiPut(`/api/profiles/${editingProfileId}`, payload);
+    } else {
+      res = await apiPost('/api/profiles', payload);
+    }
+    if (!res.ok) throw new Error(res.error);
+    closeProfileModal();
+    await loadProfilesView();
+    showToast(`Profile @${username} saved`);
+  } catch (e) {
+    showBanner(banner, `Save failed: ${e.message}`, 'danger');
+  } finally {
+    document.getElementById('pm-save-btn').disabled = false;
+  }
+}
+
+async function testProfileToken() {
+  const id        = editingProfileId;
+  const token_raw = document.getElementById('pm-token').value.trim();
+  const banner    = document.getElementById('pm-banner');
+
+  if (!id && !token_raw) return showBanner(banner, 'Enter a token to test', 'warn');
+
+  showBanner(banner, 'Testing token…', 'info');
+
+  if (id) {
+    // Test saved token for existing profile
+    const res = await apiPost(`/api/profiles/${id}/test-token`, {});
+    if (res.ok) {
+      const exp = res.expiresAt ? ` · Expires: ${new Date(res.expiresAt).toLocaleDateString()}` : '';
+      showBanner(banner, `✓ Token valid — ${res.name || res.igId}${exp}`, 'success');
+      if (res.expiresAt) document.getElementById('pm-expires').value = res.expiresAt.slice(0,16);
+    } else {
+      showBanner(banner, `✗ ${res.error}`, 'danger');
+    }
+  } else {
+    showBanner(banner, 'Save the profile first, then test the stored token', 'warn');
+  }
+}
+
+async function testProfileTokenById(id) {
+  try {
+    const res = await apiPost(`/api/profiles/${id}/test-token`, {});
+    if (res.ok) {
+      const exp = res.expiresAt ? ` · Expires: ${new Date(res.expiresAt).toLocaleDateString()}` : '';
+      showToast(`✓ Token valid — ${res.name || ''}${exp}`);
+      await loadProfilesView();
+    } else {
+      showToast(`✗ Token invalid: ${res.error}`, true);
+    }
+  } catch (e) { showToast(`Test error: ${e.message}`, true); }
+}
+
+async function disableProfile(id) {
+  if (!confirm('Disable this profile? Scheduled posts will not be removed.')) return;
+  try {
+    await apiDelete(`/api/profiles/${id}`);
+    await loadProfilesView();
+    showToast('Profile disabled');
+  } catch (e) { showToast(`Error: ${e.message}`, true); }
+}
+
+async function enableProfile(id) {
+  try {
+    await apiPost(`/api/profiles/${id}/enable`, {});
+    await loadProfilesView();
+    showToast('Profile enabled');
+  } catch (e) { showToast(`Error: ${e.message}`, true); }
+}
+
+// ── Folders ────────────────────────────────────────────────────────────────────
+let foldersData = [];
+async function loadFolders() {
+  try {
+    if (!activeProfileId) return;
+    foldersData = await apiGet('/api/folders');
+    renderFoldersGrid();
+  } catch (_) {}
+}
+
+function renderFoldersGrid() {
+  const grid = document.getElementById('folders-grid');
+  if (!foldersData.length) {
+    grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1"><i class="ti ti-folder-off"></i><p>No folders yet for this profile.</p></div>';
+    return;
+  }
+  grid.innerHTML = '';
+  foldersData.forEach(f => {
+    const card = document.createElement('div');
+    card.style.cssText = `background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer`;
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+        <div style="width:36px;height:36px;border-radius:8px;background:${f.color||'#6366f1'}22;display:flex;align-items:center;justify-content:center">
+          <i class="ti ti-folder" style="font-size:18px;color:${f.color||'#6366f1'}"></i>
+        </div>
+        <div style="flex:1"><div style="font-size:14px;font-weight:600">${esc(f.name)}</div><div style="font-size:12px;color:var(--muted)">${f.videoCount||0} videos</div></div>
+        <button class="icon-btn danger" onclick="event.stopPropagation();deleteFolder('${f.id}')" title="Delete"><i class="ti ti-trash"></i></button>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn" style="flex:1;font-size:12px" onclick="openFolderDetail('${f.id}')"><i class="ti ti-eye"></i> Open</button>
+        <label class="btn" style="font-size:12px;cursor:pointer" onclick="event.stopPropagation()">
+          <i class="ti ti-upload"></i> Upload
+          <input type="file" accept="video/*" multiple style="display:none" onchange="uploadToFolder('${f.id}',this.files)">
+        </label>
+      </div>`;
+    grid.appendChild(card);
+  });
+}
+
+function openNewFolderModal() {
+  const name = prompt('Folder name:');
+  if (!name || !name.trim()) return;
+  const colors = ['#6366f1','#ec4899','#f59e0b','#22c55e','#3b82f6','#a855f7'];
+  const color  = colors[Math.floor(Math.random() * colors.length)];
+  const id     = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  apiPost('/api/folders', { id, name: name.trim(), color }).then(async r => {
+    if (!r.ok) { showToast(`Failed: ${r.error}`, true); return; }
+    await loadFolders();
+    showToast(`Folder "${name}" created`);
+  }).catch(e => showToast(`Error: ${e.message}`, true));
+}
+
+async function deleteFolder(id) {
+  if (!confirm('Delete this folder and all its video references?')) return;
+  try {
+    await apiDelete(`/api/folders/${id}`);
+    await loadFolders();
+    showToast('Folder deleted');
+  } catch (e) { showToast(`Error: ${e.message}`, true); }
+}
+
+async function uploadToFolder(folderId, files) {
+  const fileArr = Array.from(files).filter(f => f.type.startsWith('video/'));
+  if (!fileArr.length) return;
+  showToast(`Uploading ${fileArr.length} video(s)…`);
+  let ok = 0;
+  for (const file of fileArr) {
+    try {
+      const fd = new FormData(); fd.append('video', file);
+      const r  = await fetch(`/api/folders/${folderId}/upload`, { method:'POST', headers:{'Authorization':`Bearer ${token}`,'X-Profile-ID':String(activeProfileId)}, body: fd });
+      const d  = await r.json();
+      if (!d.ok) throw new Error(d.error);
+      ok++;
+    } catch (e) { showToast(`Upload failed: ${e.message}`, true); }
+  }
+  showToast(`${ok}/${fileArr.length} uploaded`);
+  await loadFolders();
+}
+
+async function openFolderDetail(folderId) {
+  const folder = foldersData.find(f => f.id === folderId);
+  if (!folder) return;
+  document.getElementById('folder-modal-title').textContent = folder.name;
+  document.getElementById('folder-modal').style.display = 'flex';
+  const body = document.getElementById('folder-modal-body');
+  body.innerHTML = '<div style="color:var(--muted);font-size:13px">Loading…</div>';
+  try {
+    const videos = await apiGet(`/api/folders/${folderId}/videos`);
+    if (!videos.length) { body.innerHTML = '<div class="empty-state"><i class="ti ti-video-off"></i><p>No videos in this folder yet.</p></div>'; return; }
+    body.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;max-height:400px;overflow-y:auto">
+      ${videos.map(v => `
+        <div style="background:var(--surface2);border-radius:8px;overflow:hidden">
+          <video src="${v.cloudinary_url}" muted preload="metadata" style="width:100%;height:70px;object-fit:cover;display:block"></video>
+          <div style="padding:5px 7px">
+            <div style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#555" title="${esc(v.name)}">${esc(v.name)}</div>
+            <button class="btn" style="font-size:10px;margin-top:4px;padding:3px 8px;width:100%" onclick="deleteVideo('${v.id}','${folderId}')"><i class="ti ti-trash"></i></button>
+          </div>
+        </div>`).join('')}
+    </div>`;
+  } catch (e) { body.innerHTML = `<div class="banner banner-danger">${e.message}</div>`; }
+}
+
+async function deleteVideo(videoId, folderId) {
+  if (!confirm('Remove this video?')) return;
+  try {
+    await apiDelete(`/api/folders/videos/${videoId}`);
+    await openFolderDetail(folderId);
+    await loadFolders();
+  } catch (e) { showToast(`Error: ${e.message}`, true); }
+}
+
+// ── Smart schedule ─────────────────────────────────────────────────────────────
+function initSmart() {
+  smartBlocks = [];
+  addSmartBlock();
+  loadCaptionPool();
+}
+
+async function loadCaptionPool() {
+  try {
+    if (!activeProfileId) return;
+    const d = await apiGet('/api/caption-pool');
+    if (d.pool) document.getElementById('ss-captions').value = d.pool;
+    updateCaptionCount();
+  } catch (_) {}
+}
+
+function updateCaptionCount() {
+  const captions = document.getElementById('ss-captions').value
+    .split(/\n---\n|\n\n+/).map(s => s.trim()).filter(Boolean);
+  document.getElementById('ss-caption-count').textContent =
+    captions.length ? `${captions.length} caption(s)` : '';
+}
+
+function addSmartBlock() {
+  const id = Math.random().toString(36).slice(2);
+  smartBlocks.push({ id, startTime:'09:00', intervalMins:2, sources:[] });
+  renderSmartBlocks();
+}
+
+function removeSmartBlock(id) { smartBlocks = smartBlocks.filter(b => b.id !== id); renderSmartBlocks(); }
+
+function addSourceToBlock(blockId) {
+  const block = smartBlocks.find(b => b.id === blockId);
+  if (!block) return;
+  block.sources.push({ id: Math.random().toString(36).slice(2), folderId:'', count:10 });
+  renderSmartBlocks();
+}
+
+function removeSource(blockId, srcId) {
+  const block = smartBlocks.find(b => b.id === blockId);
+  if (block) block.sources = block.sources.filter(s => s.id !== srcId);
+  renderSmartBlocks();
+}
+
+function renderSmartBlocks() {
+  const container = document.getElementById('ss-blocks');
+  container.innerHTML = '';
+  smartBlocks.forEach((block, bi) => {
+    const div = document.createElement('div');
+    div.className = 'ss-block';
+    div.innerHTML = `
+      <div class="ss-block-head">
+        <div class="ss-block-title">Block ${bi+1}</div>
+        <button class="icon-btn danger" onclick="removeSmartBlock('${block.id}')"><i class="ti ti-x"></i></button>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Start time (IST)</label><input class="form-input" type="time" value="${block.startTime}" onchange="smartBlocks.find(b=>b.id==='${block.id}').startTime=this.value"></div>
+        <div class="form-group"><label class="form-label">Interval (min)</label><input class="form-input" type="number" value="${block.intervalMins}" min="1" onchange="smartBlocks.find(b=>b.id==='${block.id}').intervalMins=parseInt(this.value)||2"></div>
+      </div>
+      <div class="form-label" style="margin-bottom:6px">Video sources</div>
+      ${block.sources.map(src => `
+        <div class="ss-source">
+          <select onchange="smartBlocks.find(b=>b.id==='${block.id}').sources.find(s=>s.id==='${src.id}').folderId=this.value">
+            <option value="">— Select folder —</option>
+            ${foldersData.map(f => `<option value="${f.id}"${f.id===src.folderId?' selected':''}>${esc(f.name)} (${f.videoCount||0})</option>`).join('')}
+          </select>
+          <input type="number" value="${src.count}" min="1" style="width:60px;border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:12px" onchange="smartBlocks.find(b=>b.id==='${block.id}').sources.find(s=>s.id==='${src.id}').count=parseInt(this.value)||1">
+          <span style="font-size:11px;color:var(--muted)">videos/day</span>
+          <button class="icon-btn danger" onclick="removeSource('${block.id}','${src.id}')"><i class="ti ti-x"></i></button>
+        </div>`).join('')}
+      <button class="btn" style="font-size:12px;margin-top:4px" onclick="addSourceToBlock('${block.id}')"><i class="ti ti-plus"></i> Add folder</button>`;
+    container.appendChild(div);
+  });
+}
+
+async function generateSmartSchedule() {
+  const days      = parseInt(document.getElementById('ss-days').value);
+  const startDate = document.getElementById('ss-start').value;
+  const captions  = document.getElementById('ss-captions').value.trim();
+  const result    = document.getElementById('ss-result');
+
+  if (!days || !startDate) { showToast('Set days and start date', true); return; }
+  if (!activeProfileId)    { showToast('No profile selected', true); return; }
+
+  const blocks = smartBlocks.map(b => ({
+    startTime:    b.startTime,
+    intervalMins: b.intervalMins,
+    sources:      b.sources.filter(s => s.folderId),
+  }));
+
+  if (!blocks.some(b => b.sources.length)) { showToast('Add at least one folder source', true); return; }
+
+  result.style.display = 'none';
+  try {
+    const res = await apiPost('/api/smart-schedule', { days, startDate, blocks, captions });
+    result.className = res.ok ? 'banner banner-success' : 'banner banner-warn';
+    result.innerHTML = res.ok
+      ? `<i class="ti ti-circle-check"></i> Created ${res.created} posts over ${days} days${res.errors?.length ? ` (${res.errors.length} errors)` : ''}`
+      : `<i class="ti ti-alert-triangle"></i> ${res.error || 'Unknown error'}`;
+    result.style.display = 'flex';
+    if (res.ok) { await loadQueue(true); updateNavBadge(); }
+  } catch (e) {
+    result.className = 'banner banner-danger';
+    result.innerHTML = `<i class="ti ti-alert-triangle"></i> ${e.message}`;
+    result.style.display = 'flex';
+  }
+}
+
+// ── Settings ───────────────────────────────────────────────────────────────────
+async function changePassword() {
+  const cur    = document.getElementById('pw-current').value;
+  const nw     = document.getElementById('pw-new').value;
+  const banner = document.getElementById('pw-banner');
+  if (!cur || !nw) return showBanner(banner, 'Both fields required', 'warn');
+  try {
+    const r = await apiPost('/api/auth/change-password', { currentPassword: cur, newPassword: nw });
+    if (r.ok) { showBanner(banner, 'Password updated', 'success'); document.getElementById('pw-current').value=''; document.getElementById('pw-new').value=''; }
+    else showBanner(banner, r.error, 'danger');
+  } catch (e) { showBanner(banner, e.message, 'danger'); }
+}
+
+async function loadHealthInfo() {
+  try {
+    const h  = await apiGet('/api/health');
+    const el = document.getElementById('health-info');
+    el.innerHTML = `
+      Status: <strong>${h.status}</strong><br>
+      Uptime: <strong>${Math.floor(h.uptime/3600)}h ${Math.floor((h.uptime%3600)/60)}m</strong><br>
+      Last scheduler heartbeat: <strong>${h.lastHeartbeat}</strong><br>
+      Scheduler stale: <strong>${h.schedulerStale}</strong><br>
+      Version: <strong>${h.version}</strong>`;
+  } catch (_) {}
+}
+
+// ── Utilities ──────────────────────────────────────────────────────────────────
+function showBanner(el, msg, type) {
+  el.className = `banner banner-${type}`;
+  el.innerHTML = msg;
+  el.style.display = 'flex';
+}
+function showToast(msg, isError = false) {
+  const t  = document.getElementById('toast');
+  const ic = document.getElementById('toast-icon');
+  document.getElementById('toast-msg').textContent = ' ' + msg;
+  ic.className = isError ? 'ti ti-alert-circle' : 'ti ti-circle-check';
+  t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+function todayStr()  { return new Date().toISOString().slice(0, 10); }
+function esc(str)    { if (!str) return ''; return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// ── Boot ───────────────────────────────────────────────────────────────────────
+(async () => {
+  if (token) {
+    try {
+      // Validate token is still good
+      const r = await fetch('/api/health', { headers: { 'Authorization': `Bearer ${token}` } });
+      if (r.status === 401) throw new Error('expired');
+      // Token ok — go to profile selection or app
+      if (activeProfileId) {
+        showApp();
+      } else {
+        await showProfileSelection();
+      }
+    } catch (_) {
+      token = ''; localStorage.removeItem('pq_token');
+      document.getElementById('login-screen').style.display = 'flex';
+    }
+  } else {
+    document.getElementById('login-screen').style.display = 'flex';
+  }
+})();
+</script>
+</body>
+</html>

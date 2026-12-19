@@ -1,0 +1,28 @@
+{
+  "name": "postqueue",
+  "version": "2.0.0",
+  "description": "Multi-profile Instagram Reel scheduler — PostQueue v2",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev":   "nodemon server/index.js"
+  },
+  "dependencies": {
+    "better-sqlite3":    "^9.4.3",
+    "bcryptjs":          "^2.4.3",
+    "cloudinary":        "^2.0.3",
+    "cors":              "^2.8.5",
+    "express":           "^4.18.2",
+    "express-rate-limit":"^7.2.0",
+    "jsonwebtoken":      "^9.0.2",
+    "multer":            "^1.4.5-lts.1",
+    "node-fetch":        "^3.3.2",
+    "winston":           "^3.11.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
