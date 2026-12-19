@@ -1,4 +1,5 @@
 node_modules/
+dist/
 data/
 *.db
 *.db-shm
@@ -7,3 +8,8 @@ data/tmp/
 data/logs/
 .env
 .env.local
+.npm-cache/
+.pw-browsers/
+coverage/
+test-results/
+playwright-report/

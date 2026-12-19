@@ -1,0 +1,110 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #F7F8F7;
+  --surface: #FFFFFF;
+  --surface-2: #F2F4F2;
+  --text: #191C1A;
+  --text-2: #626B65;
+  --muted: #858D87;
+  --accent: #174C3C;
+  --accent-hover: #103B2E;
+  --accent-subtle: #E8F2ED;
+  --border: #E3E7E4;
+  --success: #22845B;
+  --warning: #A66A15;
+  --error: #C34444;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #101412;
+  --surface: #181D1A;
+  --surface-2: #202722;
+  --text: #F2F5F3;
+  --text-2: #A5AFA8;
+  --muted: #7C8780;
+  --accent: #78C6A1;
+  --accent-hover: #8ED4B3;
+  --accent-subtle: rgba(120, 198, 161, 0.14);
+  --border: #303832;
+  --success: #3EA87A;
+  --warning: #D99B38;
+  --error: #E06666;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 99px;
+}
+
+/* React Flow theme integration */
+.react-flow__node {
+  font-family: 'Inter', sans-serif;
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 10px !important;
+}
+.react-flow__node.selected {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px var(--accent-subtle) !important;
+}
+.react-flow__controls,
+.react-flow__minimap {
+  background-color: var(--surface) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px !important;
+}
+.react-flow__controls-button {
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+  border-bottom-color: var(--border) !important;
+  fill: var(--text) !important;
+}
+.react-flow__controls-button:hover {
+  background-color: var(--surface-2) !important;
+}
