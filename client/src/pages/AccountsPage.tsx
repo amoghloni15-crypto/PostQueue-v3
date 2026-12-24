@@ -7,7 +7,6 @@ import {
   PlayCircle,
   Plug,
   Trash2,
-  KeyRound,
   AlertTriangle,
   CheckCircle2,
   Unplug,
@@ -19,15 +18,10 @@ import { Badge, Button, Card, EmptyState, Input, Modal } from '../components/ui/
 export const AccountsPage: React.FC = () => {
   const { accounts, refreshAccounts, toast } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [manualOpen, setManualOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AccountView | null>(null);
   const [confirmWord, setConfirmWord] = useState('');
+  const [connecting, setConnecting] = useState(false);
 
-  // Manual connect form (for dev/local token testing when Meta App ID isn't set)
-  const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const [igUserId, setIgUserId] = useState('');
-  const [accessToken, setAccessToken] = useState('');
   const [oauthBanner, setOauthBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -35,22 +29,27 @@ export const AccountsPage: React.FC = () => {
   useEffect(() => {
     const oauthStatus = searchParams.get('oauth');
     if (oauthStatus === 'success') {
+      const count = parseInt(searchParams.get('count') || '1', 10);
       setOauthBanner({
         tone: 'success',
-        text: 'Instagram account connected via official Instagram Login OAuth and webhooks subscribed.',
+        text:
+          count > 1
+            ? `${count} Instagram accounts connected via official Meta Unified Login.`
+            : 'Instagram account connected via official Meta Unified Login.',
       });
       refreshAccounts();
       setSearchParams({});
     } else if (oauthStatus === 'error') {
       setOauthBanner({
         tone: 'error',
-        text: searchParams.get('message') || 'Instagram authorization failed.',
+        text: searchParams.get('message') || 'Meta Unified Login authorization failed.',
       });
       setSearchParams({});
     }
   }, [searchParams, refreshAccounts, setSearchParams]);
 
   const startOAuth = async (reconnectAccountId?: number) => {
+    setConnecting(true);
     try {
       const q = reconnectAccountId ? `?reconnectAccountId=${reconnectAccountId}` : '';
       const res = await api.get<{ ok: boolean; authorizeUrl: string }>(
@@ -58,6 +57,7 @@ export const AccountsPage: React.FC = () => {
       );
       window.location.href = res.authorizeUrl;
     } catch (err) {
+      setConnecting(false);
       toast((err as Error).message, 'error');
     }
   };
@@ -76,14 +76,22 @@ export const AccountsPage: React.FC = () => {
   const refreshToken = async (id: number) => {
     try {
       const res = await api.post<{ ok: boolean }>(`/api/accounts/${id}/refresh-token`);
-      toast(res.ok ? 'Token refreshed for 60 days' : 'Token refresh failed — reconnect required', res.ok ? 'success' : 'error');
+      toast(
+        res.ok
+          ? 'Token verified and active'
+          : 'Token verification failed — reconnect required',
+        res.ok ? 'success' : 'error'
+      );
       refreshAccounts();
     } catch (err) {
       toast((err as Error).message, 'error');
     }
   };
 
-  const togglePause = async (acc: AccountView, patch: { publishing?: boolean; automations?: boolean }) => {
+  const togglePause = async (
+    acc: AccountView,
+    patch: { publishing?: boolean; automations?: boolean }
+  ) => {
     await api.post(`/api/accounts/${acc.id}/pause`, patch);
     toast('Account activity updated', 'success');
     refreshAccounts();
@@ -93,22 +101,6 @@ export const AccountsPage: React.FC = () => {
     await api.post(`/api/accounts/${acc.id}/disconnect`);
     toast(`Disconnected @${acc.username}`, 'info');
     refreshAccounts();
-  };
-
-  const createManual = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.post('/api/accounts', { name, username, igUserId, accessToken });
-      toast('Account added', 'success');
-      setManualOpen(false);
-      setName('');
-      setUsername('');
-      setIgUserId('');
-      setAccessToken('');
-      refreshAccounts();
-    } catch (err) {
-      toast((err as Error).message, 'error');
-    }
   };
 
   const confirmDelete = async () => {
@@ -126,17 +118,17 @@ export const AccountsPage: React.FC = () => {
         <div>
           <h2 className="text-[20px] font-semibold text-text">Connected Instagram Accounts</h2>
           <p className="text-[13px] text-text2">
-            Connect Business or Creator accounts directly via official Instagram Login — no manual token copying required.
+            Connect Business or Creator accounts directly through Meta Unified Login — no manual token copying required.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" onClick={() => setManualOpen(true)}>
-            <KeyRound className="h-4 w-4" />
-            Manual Dev Token
-          </Button>
-          <Button variant="primary" onClick={() => void startOAuth()}>
+          <Button
+            variant="primary"
+            disabled={connecting}
+            onClick={() => void startOAuth()}
+          >
             <Instagram className="h-4 w-4" />
-            Connect Instagram
+            {connecting ? 'Redirecting to Meta…' : 'Connect Instagram'}
           </Button>
         </div>
       </div>
@@ -162,9 +154,13 @@ export const AccountsPage: React.FC = () => {
         <EmptyState
           icon={<Instagram className="h-5 w-5" />}
           title="No Instagram accounts connected"
-          description="Click Connect Instagram to authorize your Business or Creator account via official Instagram Login."
+          description="Click Connect Instagram to sign in with Meta Unified Login and select your Business or Creator account."
           action={
-            <Button variant="primary" onClick={() => void startOAuth()}>
+            <Button
+              variant="primary"
+              disabled={connecting}
+              onClick={() => void startOAuth()}
+            >
               Connect Instagram
             </Button>
           }
@@ -205,11 +201,13 @@ export const AccountsPage: React.FC = () => {
                             ? `Expires in ${acc.daysUntilExpiry}d`
                             : 'Expired'
                           : acc.hasToken
-                          ? 'Active'
+                          ? acc.authMethod === 'unified_login'
+                            ? 'System User (Active)'
+                            : 'Active'
                           : 'Missing'}
                       </span>
                       <span>
-                        Webhooks: {acc.webhookSubscribed ? 'Subscribed' : 'Not subscribed'}
+                        Webhooks: {acc.webhookSubscribed ? 'Subscribed' : 'App-level / Pending'}
                       </span>
                     </div>
                     {acc.lastError && (
@@ -236,7 +234,7 @@ export const AccountsPage: React.FC = () => {
                   </Button>
                   <Button variant="secondary" size="sm" onClick={() => void refreshToken(acc.id)}>
                     <RefreshCw className="h-3.5 w-3.5" />
-                    Refresh Token
+                    Verify Token
                   </Button>
                   <Button
                     variant="secondary"
@@ -278,56 +276,6 @@ export const AccountsPage: React.FC = () => {
           ))}
         </div>
       )}
-
-      {/* Manual fallback modal */}
-      <Modal
-        open={manualOpen}
-        onOpenChange={setManualOpen}
-        title="Add Account Manually (Developer Fallback)"
-        description="Use only for local testing when Meta OAuth redirect URI is not configured. Tokens are encrypted with AES-256-GCM."
-      >
-        <form onSubmit={createManual} className="space-y-3">
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-text2">Display Name</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Vilena" required />
-          </div>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-text2">Instagram Username</label>
-            <Input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="myskinvilena"
-              required
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-text2">Instagram User ID</label>
-            <Input
-              value={igUserId}
-              onChange={(e) => setIgUserId(e.target.value)}
-              placeholder="17841400000000000"
-              required
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-text2">Access Token</label>
-            <Input
-              type="password"
-              value={accessToken}
-              onChange={(e) => setAccessToken(e.target.value)}
-              required
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setManualOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary">
-              Save Account
-            </Button>
-          </div>
-        </form>
-      </Modal>
 
       {/* Permanent remove modal */}
       <Modal

@@ -182,6 +182,19 @@ export function createApp(
       )
       .get() as { processed_at: string } | undefined;
 
+    const metaAppId =
+      process.env.META_APP_ID ||
+      process.env.FB_APP_ID ||
+      process.env.INSTAGRAM_APP_ID ||
+      config.instagram.metaAppId;
+    const metaAppSecret =
+      process.env.META_APP_SECRET ||
+      process.env.FB_APP_SECRET ||
+      process.env.INSTAGRAM_APP_SECRET ||
+      config.instagram.metaAppSecret;
+    const loginConfigId =
+      process.env.META_LOGIN_CONFIG_ID || config.instagram.loginConfigId;
+
     res.json({
       ok: true,
       status: stale ? 'degraded' : 'healthy',
@@ -194,7 +207,7 @@ export function createApp(
       failedCount,
       lastSuccessfulWebhook: lastWebhook?.processed_at || null,
       cloudinaryConfigured: getCloudinaryClient().isConfigured(),
-      instagramOAuthConfigured: Boolean(config.instagram.appId && config.instagram.appSecret),
+      instagramOAuthConfigured: Boolean(metaAppId && metaAppSecret && loginConfigId),
       shopifyConfigured: shopify.isConfigured(),
     });
   });
@@ -358,7 +371,7 @@ export function createApp(
     res.json({ ok: true, message: 'Password updated' });
   });
 
-  // ── Instagram Login OAuth Routes ────────────────────────────────────────────
+  // ── Meta Unified Login OAuth Routes ─────────────────────────────────────────
   app.get('/api/oauth/instagram/start', requireAuth, (req, res) => {
     const reconnectId = req.query.reconnectAccountId
       ? parseInt(String(req.query.reconnectAccountId), 10)
@@ -379,6 +392,8 @@ export function createApp(
       code: typeof req.query.code === 'string' ? req.query.code : undefined,
       state: typeof req.query.state === 'string' ? req.query.state : undefined,
       error: typeof req.query.error === 'string' ? req.query.error : undefined,
+      errorReason:
+        typeof req.query.error_reason === 'string' ? req.query.error_reason : undefined,
       errorDescription:
         typeof req.query.error_description === 'string'
           ? req.query.error_description
@@ -390,9 +405,14 @@ export function createApp(
       return;
     }
 
-    const base = config.isProd ? '' : 'http://localhost:5173';
+    const base =
+      !config.isProd && req.get('x-forwarded-host')?.includes('5173')
+        ? 'http://localhost:5173'
+        : '';
     if (out.ok) {
-      res.redirect(`${base}/accounts?oauth=success&accountId=${out.account?.id}`);
+      res.redirect(
+        `${base}/accounts?oauth=success&accountId=${out.account?.id || ''}&count=${out.accounts?.length || 1}`
+      );
     } else {
       res.redirect(
         `${base}/accounts?oauth=error&code=${encodeURIComponent(out.errorCode || 'ERROR')}&message=${encodeURIComponent(out.error || 'OAuth failed')}`

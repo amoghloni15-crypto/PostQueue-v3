@@ -14,6 +14,7 @@ export interface AccountView {
   username: string;
   igUserId: string;
   accountType: string;
+  authMethod?: string | null;
   avatarUrl: string | null;
   timezone: string;
   connectionStatus: string;

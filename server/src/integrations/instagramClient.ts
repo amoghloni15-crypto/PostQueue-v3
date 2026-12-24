@@ -18,6 +18,17 @@ export interface InstagramProfileInfo {
   followersCount?: number;
   followsCount?: number;
   mediaCount?: number;
+  pageId?: string;
+  pageAccessToken?: string;
+}
+
+export interface TokenDebugInfo {
+  isValid: boolean;
+  type?: string;
+  expiresAt?: number; // unix seconds (0 = never)
+  dataAccessExpiresAt?: number;
+  scopes?: string[];
+  errorMessage?: string;
 }
 
 export interface InstagramApiError {
@@ -50,26 +61,40 @@ export interface InstagramSendResult {
 }
 
 export interface InstagramClient {
-  buildAuthorizeUrl(params: {
+  buildUnifiedAuthorizeUrl(params: {
     clientId: string;
+    configId: string;
     redirectUri: string;
     state: string;
-    scopes: string[];
-    codeChallenge?: string;
   }): string;
 
-  exchangeCodeForShortLivedToken(params: {
+  exchangeUnifiedCodeForToken(params: {
     clientId: string;
     clientSecret: string;
     redirectUri: string;
     code: string;
-    codeVerifier?: string;
   }): Promise<InstagramTokenResult>;
 
-  exchangeShortForLongLivedToken(params: {
+  exchangeForLongLivedFbToken(params: {
+    clientId: string;
     clientSecret: string;
     shortLivedToken: string;
   }): Promise<InstagramTokenResult>;
+
+  debugToken(params: {
+    inputToken: string;
+    appId: string;
+    appSecret: string;
+  }): Promise<TokenDebugInfo>;
+
+  getGrantedPermissions(accessToken: string): Promise<string[]>;
+
+  discoverUnifiedInstagramAccounts(accessToken: string): Promise<InstagramProfileInfo[]>;
+
+  getInstagramAccountNode(
+    igUserId: string,
+    accessToken: string
+  ): Promise<InstagramProfileInfo>;
 
   refreshLongLivedToken(accessToken: string): Promise<InstagramTokenResult>;
 
@@ -78,7 +103,8 @@ export interface InstagramClient {
   subscribeWebhooks(
     igUserId: string,
     accessToken: string,
-    fields: string[]
+    fields: string[],
+    pageId?: string | null
   ): Promise<{ ok: boolean; subscribedFields: string[]; error?: string }>;
 
   createMediaContainer(
@@ -112,7 +138,16 @@ export interface InstagramClient {
     igUserId: string,
     accessToken: string,
     limit?: number
-  ): Promise<Array<{ id: string; caption?: string; media_type?: string; permalink?: string; timestamp?: string; thumbnail_url?: string }>>;
+  ): Promise<
+    Array<{
+      id: string;
+      caption?: string;
+      media_type?: string;
+      permalink?: string;
+      timestamp?: string;
+      thumbnail_url?: string;
+    }>
+  >;
 
   getMediaInsights(
     mediaId: string,
@@ -172,94 +207,88 @@ function extractIgError(data: Record<string, unknown>, statusCode: number): Inst
     message:
       (typeof err.message === 'string' && err.message) ||
       (typeof data.error_message === 'string' && data.error_message) ||
-      `Instagram API error (HTTP ${statusCode})`,
+      `Meta Graph API error (HTTP ${statusCode})`,
     statusCode,
   };
 }
 
 export class LiveInstagramClient implements InstagramClient {
-  private readonly graphBase: string;
+  private readonly graphVersion: string;
+  private readonly fbGraphBase: string;
+  private readonly igGraphBase: string;
 
   constructor(graphVersion = config.instagram.graphVersion) {
-    this.graphBase = `https://graph.instagram.com/${graphVersion}`;
+    this.graphVersion = graphVersion;
+    this.fbGraphBase = `https://graph.facebook.com/${graphVersion}`;
+    this.igGraphBase = `https://graph.instagram.com/${graphVersion}`;
   }
 
-  buildAuthorizeUrl(params: {
+  private baseForToken(token: string): string {
+    return token.startsWith('IG') ? this.igGraphBase : this.fbGraphBase;
+  }
+
+  /**
+   * Builds the official Meta Unified Login (Facebook Login for Business) authorization URL.
+   * Uses https://www.facebook.com/{version}/dialog/oauth with config_id and response_type=code.
+   */
+  buildUnifiedAuthorizeUrl(params: {
     clientId: string;
+    configId: string;
     redirectUri: string;
     state: string;
-    scopes: string[];
-    codeChallenge?: string;
   }): string {
-    const url = new URL('https://www.instagram.com/oauth/authorize');
-    url.searchParams.set('enable_fb_login', '0');
-    url.searchParams.set('force_authentication', '1');
+    const url = new URL(`https://www.facebook.com/${this.graphVersion}/dialog/oauth`);
     url.searchParams.set('client_id', params.clientId);
+    url.searchParams.set('config_id', params.configId);
     url.searchParams.set('redirect_uri', params.redirectUri);
     url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', params.scopes.join(','));
+    url.searchParams.set('override_default_response_type', 'true');
     url.searchParams.set('state', params.state);
-    if (params.codeChallenge) {
-      url.searchParams.set('code_challenge', params.codeChallenge);
-      url.searchParams.set('code_challenge_method', 'S256');
-    }
     return url.toString();
   }
 
-  async exchangeCodeForShortLivedToken(params: {
+  /**
+   * Exchanges the authorization code from Unified Login callback for a Business Integration
+   * System User Access Token (or user token) via graph.facebook.com/{version}/oauth/access_token.
+   */
+  async exchangeUnifiedCodeForToken(params: {
     clientId: string;
     clientSecret: string;
     redirectUri: string;
     code: string;
-    codeVerifier?: string;
   }): Promise<InstagramTokenResult> {
     const cleanCode = params.code.replace(/#_$/, '');
-    const body = new URLSearchParams();
-    body.set('client_id', params.clientId);
-    body.set('client_secret', params.clientSecret);
-    body.set('grant_type', 'authorization_code');
-    body.set('redirect_uri', params.redirectUri);
-    body.set('code', cleanCode);
-    if (params.codeVerifier) {
-      body.set('code_verifier', params.codeVerifier);
-    }
+    const url = new URL(`${this.fbGraphBase}/oauth/access_token`);
+    url.searchParams.set('client_id', params.clientId);
+    url.searchParams.set('client_secret', params.clientSecret);
+    url.searchParams.set('redirect_uri', params.redirectUri);
+    url.searchParams.set('code', cleanCode);
 
-    const res = await fetch('https://api.instagram.com/oauth/access_token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-    });
+    const res = await fetch(url.toString(), { method: 'GET' });
     const data = await parseJsonSafe(res);
-    // Instagram may wrap data in data[] or return flat object
-    const item = Array.isArray(data.data)
-      ? ((data.data[0] || {}) as Record<string, unknown>)
-      : data;
-
-    if (!res.ok || !item.access_token) {
+    if (!res.ok || !data.access_token) {
       const err = extractIgError(data, res.status);
       throw new Error(err.message);
     }
 
     return {
-      accessToken: String(item.access_token),
-      tokenType: 'bearer',
-      userId: item.user_id ? String(item.user_id) : undefined,
-      permissions: Array.isArray(item.permissions)
-        ? (item.permissions as string[])
-        : typeof item.permissions === 'string'
-        ? item.permissions.split(',').map((s) => s.trim())
-        : undefined,
+      accessToken: String(data.access_token),
+      tokenType: String(data.token_type || 'bearer'),
+      expiresInSeconds:
+        typeof data.expires_in === 'number' ? data.expires_in : undefined,
     };
   }
 
-  async exchangeShortForLongLivedToken(params: {
+  async exchangeForLongLivedFbToken(params: {
+    clientId: string;
     clientSecret: string;
     shortLivedToken: string;
   }): Promise<InstagramTokenResult> {
-    const url = new URL('https://graph.instagram.com/access_token');
-    url.searchParams.set('grant_type', 'ig_exchange_token');
+    const url = new URL(`${this.fbGraphBase}/oauth/access_token`);
+    url.searchParams.set('grant_type', 'fb_exchange_token');
+    url.searchParams.set('client_id', params.clientId);
     url.searchParams.set('client_secret', params.clientSecret);
-    url.searchParams.set('access_token', params.shortLivedToken);
+    url.searchParams.set('fb_exchange_token', params.shortLivedToken);
 
     const res = await fetch(url.toString());
     const data = await parseJsonSafe(res);
@@ -273,6 +302,197 @@ export class LiveInstagramClient implements InstagramClient {
       tokenType: String(data.token_type || 'bearer'),
       expiresInSeconds:
         typeof data.expires_in === 'number' ? data.expires_in : 5_184_000,
+    };
+  }
+
+  async debugToken(params: {
+    inputToken: string;
+    appId: string;
+    appSecret: string;
+  }): Promise<TokenDebugInfo> {
+    try {
+      const url = new URL(`${this.fbGraphBase}/debug_token`);
+      url.searchParams.set('input_token', params.inputToken);
+      url.searchParams.set('access_token', `${params.appId}|${params.appSecret}`);
+      const res = await fetch(url.toString());
+      const json = await parseJsonSafe(res);
+      const data = (json.data || {}) as Record<string, unknown>;
+      if (!res.ok || !data) {
+        return { isValid: false, errorMessage: extractIgError(json, res.status).message };
+      }
+      const errObj = data.error as Record<string, unknown> | undefined;
+      return {
+        isValid: Boolean(data.is_valid),
+        type: typeof data.type === 'string' ? data.type : undefined,
+        expiresAt: typeof data.expires_at === 'number' ? data.expires_at : undefined,
+        dataAccessExpiresAt:
+          typeof data.data_access_expires_at === 'number'
+            ? data.data_access_expires_at
+            : undefined,
+        scopes: Array.isArray(data.scopes) ? (data.scopes as string[]) : undefined,
+        errorMessage: typeof errObj?.message === 'string' ? errObj.message : undefined,
+      };
+    } catch (err) {
+      return { isValid: false, errorMessage: (err as Error).message };
+    }
+  }
+
+  async getGrantedPermissions(accessToken: string): Promise<string[]> {
+    try {
+      const url = new URL(`${this.fbGraphBase}/me/permissions`);
+      url.searchParams.set('access_token', accessToken);
+      const res = await fetch(url.toString());
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !Array.isArray(data.data)) return [];
+      return (data.data as Array<{ permission?: string; status?: string }>)
+        .filter((p) => p.status === 'granted' && p.permission)
+        .map((p) => String(p.permission));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Discovers Instagram Professional accounts authorized via Unified Login.
+   * Checks /me/assigned_instagram_accounts first (Business Portfolio assignment),
+   * and also checks /me/accounts?fields=instagram_business_account{...} for Page-linked assets.
+   */
+  async discoverUnifiedInstagramAccounts(
+    accessToken: string
+  ): Promise<InstagramProfileInfo[]> {
+    const found = new Map<string, InstagramProfileInfo>();
+
+    // 1. Direct assigned Instagram accounts (Unified Login / Business Integration SUAT)
+    try {
+      const url = new URL(`${this.fbGraphBase}/me/assigned_instagram_accounts`);
+      url.searchParams.set(
+        'fields',
+        'id,username,name,profile_picture_url,followers_count,follows_count,media_count'
+      );
+      url.searchParams.set('access_token', accessToken);
+      const res = await fetch(url.toString());
+      const data = await parseJsonSafe(res);
+      if (res.ok && Array.isArray(data.data)) {
+        for (const item of data.data as Array<Record<string, unknown>>) {
+          if (!item.id) continue;
+          const id = String(item.id);
+          found.set(id, {
+            id,
+            userId: id,
+            username: String(item.username || ''),
+            name: item.name ? String(item.name) : undefined,
+            accountType: 'BUSINESS',
+            profilePictureUrl: item.profile_picture_url
+              ? String(item.profile_picture_url)
+              : undefined,
+            followersCount:
+              typeof item.followers_count === 'number' ? item.followers_count : undefined,
+            followsCount:
+              typeof item.follows_count === 'number' ? item.follows_count : undefined,
+            mediaCount:
+              typeof item.media_count === 'number' ? item.media_count : undefined,
+          });
+        }
+      }
+    } catch {
+      // fall through to /me/accounts check
+    }
+
+    // 2. Fallback / supplement: Facebook Pages with linked instagram_business_account
+    try {
+      const url = new URL(`${this.fbGraphBase}/me/accounts`);
+      url.searchParams.set(
+        'fields',
+        'id,name,access_token,instagram_business_account{id,username,name,profile_picture_url,followers_count,follows_count,media_count}'
+      );
+      url.searchParams.set('access_token', accessToken);
+      const res = await fetch(url.toString());
+      const data = await parseJsonSafe(res);
+      if (res.ok && Array.isArray(data.data)) {
+        for (const page of data.data as Array<Record<string, unknown>>) {
+          const igAcc = page.instagram_business_account as
+            | Record<string, unknown>
+            | undefined;
+          if (!igAcc?.id) continue;
+          const id = String(igAcc.id);
+          if (!found.has(id)) {
+            found.set(id, {
+              id,
+              userId: id,
+              username: String(igAcc.username || ''),
+              name: igAcc.name
+                ? String(igAcc.name)
+                : page.name
+                ? String(page.name)
+                : undefined,
+              accountType: 'BUSINESS',
+              profilePictureUrl: igAcc.profile_picture_url
+                ? String(igAcc.profile_picture_url)
+                : undefined,
+              followersCount:
+                typeof igAcc.followers_count === 'number'
+                  ? igAcc.followers_count
+                  : undefined,
+              followsCount:
+                typeof igAcc.follows_count === 'number'
+                  ? igAcc.follows_count
+                  : undefined,
+              mediaCount:
+                typeof igAcc.media_count === 'number' ? igAcc.media_count : undefined,
+              pageId: page.id ? String(page.id) : undefined,
+              pageAccessToken: page.access_token
+                ? String(page.access_token)
+                : undefined,
+            });
+          } else {
+            const existing = found.get(id)!;
+            if (page.id) existing.pageId = String(page.id);
+          }
+        }
+      }
+    } catch {
+      // ignore fallback errors if primary succeeded
+    }
+
+    return Array.from(found.values());
+  }
+
+  async getInstagramAccountNode(
+    igUserId: string,
+    accessToken: string
+  ): Promise<InstagramProfileInfo> {
+    const base = this.baseForToken(accessToken);
+    const url = new URL(`${base}/${igUserId}`);
+    url.searchParams.set(
+      'fields',
+      'id,username,name,profile_picture_url,followers_count,follows_count,media_count'
+    );
+    url.searchParams.set('access_token', accessToken);
+
+    const res = await fetch(url.toString());
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.id) {
+      const err = extractIgError(data, res.status);
+      const e = new Error(err.message) as Error & { igError?: InstagramApiError };
+      e.igError = err;
+      throw e;
+    }
+
+    return {
+      id: String(data.id),
+      userId: String(data.id),
+      username: String(data.username || ''),
+      name: data.name ? String(data.name) : undefined,
+      accountType: 'BUSINESS',
+      profilePictureUrl: data.profile_picture_url
+        ? String(data.profile_picture_url)
+        : undefined,
+      followersCount:
+        typeof data.followers_count === 'number' ? data.followers_count : undefined,
+      followsCount:
+        typeof data.follows_count === 'number' ? data.follows_count : undefined,
+      mediaCount:
+        typeof data.media_count === 'number' ? data.media_count : undefined,
     };
   }
 
@@ -299,7 +519,7 @@ export class LiveInstagramClient implements InstagramClient {
   }
 
   async getMe(accessToken: string): Promise<InstagramProfileInfo> {
-    const url = new URL(`${this.graphBase}/me`);
+    const url = new URL(`${this.igGraphBase}/me`);
     url.searchParams.set(
       'fields',
       'id,user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count'
@@ -336,9 +556,12 @@ export class LiveInstagramClient implements InstagramClient {
   async subscribeWebhooks(
     igUserId: string,
     accessToken: string,
-    fields: string[]
+    fields: string[],
+    pageId?: string | null
   ): Promise<{ ok: boolean; subscribedFields: string[]; error?: string }> {
-    const url = new URL(`${this.graphBase}/${igUserId}/subscribed_apps`);
+    const base = this.baseForToken(accessToken);
+    const targetId = pageId && !accessToken.startsWith('IG') ? pageId : igUserId;
+    const url = new URL(`${base}/${targetId}/subscribed_apps`);
     url.searchParams.set('subscribed_fields', fields.join(','));
     url.searchParams.set('access_token', accessToken);
 
@@ -360,13 +583,14 @@ export class LiveInstagramClient implements InstagramClient {
     params: { mediaType: 'REELS' | 'VIDEO'; videoUrl: string; caption?: string }
   ): Promise<{ ok: boolean; containerId?: string; error?: InstagramApiError }> {
     try {
+      const base = this.baseForToken(accessToken);
       const body = new URLSearchParams();
       body.set('media_type', params.mediaType);
       body.set('video_url', params.videoUrl);
       if (params.caption) body.set('caption', params.caption);
       body.set('access_token', accessToken);
 
-      const res = await fetch(`${this.graphBase}/${igUserId}/media`, {
+      const res = await fetch(`${base}/${igUserId}/media`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
@@ -394,7 +618,8 @@ export class LiveInstagramClient implements InstagramClient {
     error?: InstagramApiError;
   }> {
     try {
-      const url = new URL(`${this.graphBase}/${containerId}`);
+      const base = this.baseForToken(accessToken);
+      const url = new URL(`${base}/${containerId}`);
       url.searchParams.set('fields', 'status_code,status');
       url.searchParams.set('access_token', accessToken);
       const res = await fetch(url.toString());
@@ -421,10 +646,11 @@ export class LiveInstagramClient implements InstagramClient {
     containerId: string
   ): Promise<{ ok: boolean; mediaId?: string; uncertain?: boolean; error?: InstagramApiError }> {
     try {
+      const base = this.baseForToken(accessToken);
       const body = new URLSearchParams();
       body.set('creation_id', containerId);
       body.set('access_token', accessToken);
-      const res = await fetch(`${this.graphBase}/${igUserId}/media_publish`, {
+      const res = await fetch(`${base}/${igUserId}/media_publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
@@ -434,7 +660,6 @@ export class LiveInstagramClient implements InstagramClient {
         return { ok: true, mediaId: String(data.id) };
       }
       const err = extractIgError(data, res.status);
-      // 5xx or timeout-like HTTP errors may have actually published on IG side -> mark uncertain
       const uncertain = res.status >= 500 || res.status === 408;
       return { ok: false, uncertain, error: err };
     } catch (err) {
@@ -451,7 +676,8 @@ export class LiveInstagramClient implements InstagramClient {
     accessToken: string
   ): Promise<{ ok: boolean; id?: string; permalink?: string; mediaType?: string; timestamp?: string }> {
     try {
-      const url = new URL(`${this.graphBase}/${mediaId}`);
+      const base = this.baseForToken(accessToken);
+      const url = new URL(`${base}/${mediaId}`);
       url.searchParams.set('fields', 'id,permalink,media_type,timestamp');
       url.searchParams.set('access_token', accessToken);
       const res = await fetch(url.toString());
@@ -473,9 +699,19 @@ export class LiveInstagramClient implements InstagramClient {
     igUserId: string,
     accessToken: string,
     limit = 25
-  ): Promise<Array<{ id: string; caption?: string; media_type?: string; permalink?: string; timestamp?: string; thumbnail_url?: string }>> {
+  ): Promise<
+    Array<{
+      id: string;
+      caption?: string;
+      media_type?: string;
+      permalink?: string;
+      timestamp?: string;
+      thumbnail_url?: string;
+    }>
+  > {
     try {
-      const url = new URL(`${this.graphBase}/${igUserId}/media`);
+      const base = this.baseForToken(accessToken);
+      const url = new URL(`${base}/${igUserId}/media`);
       url.searchParams.set(
         'fields',
         'id,caption,media_type,permalink,timestamp,thumbnail_url'
@@ -512,7 +748,8 @@ export class LiveInstagramClient implements InstagramClient {
     error?: string;
   }> {
     try {
-      const url = new URL(`${this.graphBase}/${mediaId}/insights`);
+      const base = this.baseForToken(accessToken);
+      const url = new URL(`${base}/${mediaId}/insights`);
       url.searchParams.set('metric', 'views,reach,likes,comments,shares,saved');
       url.searchParams.set('access_token', accessToken);
       const res = await fetch(url.toString());
@@ -521,7 +758,10 @@ export class LiveInstagramClient implements InstagramClient {
         return { ok: false, error: extractIgError(data, res.status).message };
       }
       const metrics: Record<string, number> = {};
-      for (const entry of data.data as Array<{ name: string; values?: Array<{ value: number }> }>) {
+      for (const entry of data.data as Array<{
+        name: string;
+        values?: Array<{ value: number }>;
+      }>) {
         if (entry.name && Array.isArray(entry.values) && entry.values[0]) {
           metrics[entry.name] = Number(entry.values[0].value || 0);
         }
@@ -578,7 +818,8 @@ export class LiveInstagramClient implements InstagramClient {
     payload: Record<string, unknown>
   ): Promise<InstagramSendResult> {
     try {
-      const res = await fetch(`${this.graphBase}/${igUserId}/messages`, {
+      const base = this.baseForToken(accessToken);
+      const res = await fetch(`${base}/${igUserId}/messages`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -615,10 +856,11 @@ export class LiveInstagramClient implements InstagramClient {
     text: string
   ): Promise<{ ok: boolean; replyId?: string; error?: InstagramApiError }> {
     try {
+      const base = this.baseForToken(accessToken);
       const body = new URLSearchParams();
       body.set('message', text);
       body.set('access_token', accessToken);
-      const res = await fetch(`${this.graphBase}/${commentId}/replies`, {
+      const res = await fetch(`${base}/${commentId}/replies`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
@@ -641,7 +883,8 @@ export class LiveInstagramClient implements InstagramClient {
     accessToken: string
   ): Promise<{ username?: string; name?: string; profilePic?: string }> {
     try {
-      const url = new URL(`${this.graphBase}/${igScopedUserId}`);
+      const base = this.baseForToken(accessToken);
+      const url = new URL(`${base}/${igScopedUserId}`);
       url.searchParams.set('fields', 'name,username,profile_pic');
       url.searchParams.set('access_token', accessToken);
       const res = await fetch(url.toString());

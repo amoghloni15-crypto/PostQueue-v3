@@ -34,7 +34,9 @@ export interface AppConfig {
   instagram: {
     appId: string;
     appSecret: string;
+    metaAppId: string;
     metaAppSecret: string;
+    loginConfigId: string;
     redirectUri: string;
     webhookVerifyToken: string;
     graphVersion: string;
@@ -82,6 +84,9 @@ export function loadConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
   }
 
   const appUrl = (env.APP_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, '');
+  const metaAppId = env.META_APP_ID || env.FB_APP_ID || env.INSTAGRAM_APP_ID || '';
+  const metaAppSecret =
+    env.META_APP_SECRET || env.FB_APP_SECRET || env.INSTAGRAM_APP_SECRET || '';
 
   return {
     nodeEnv,
@@ -106,11 +111,15 @@ export function loadConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
       uploadPreset: env.CLOUDINARY_UPLOAD_PRESET || '',
     },
     instagram: {
-      appId: env.INSTAGRAM_APP_ID || '',
-      appSecret: env.INSTAGRAM_APP_SECRET || '',
-      metaAppSecret: env.META_APP_SECRET || env.INSTAGRAM_APP_SECRET || '',
+      appId: env.INSTAGRAM_APP_ID || metaAppId,
+      appSecret: env.INSTAGRAM_APP_SECRET || metaAppSecret,
+      metaAppId,
+      metaAppSecret,
+      loginConfigId: env.META_LOGIN_CONFIG_ID || '',
       redirectUri:
-        env.INSTAGRAM_REDIRECT_URI || `${appUrl}/api/oauth/instagram/callback`,
+        env.META_REDIRECT_URI ||
+        env.INSTAGRAM_REDIRECT_URI ||
+        `${appUrl}/api/oauth/instagram/callback`,
       webhookVerifyToken:
         env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN || 'postqueue_dev_verify_token',
       graphVersion: env.INSTAGRAM_GRAPH_VERSION || 'v26.0',

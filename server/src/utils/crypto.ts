@@ -102,6 +102,9 @@ export function hashIdentifier(value: string, salt = ''): string {
 export function redactSecrets(input: string): string {
   return input
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/(access_token|client_secret|token|password|api_secret)=([^&\s]+)/gi, '$1=[REDACTED]')
-    .replace(/\b(EAAB|EAAG|IGAA|IGQ)[A-Za-z0-9_\-]{12,}/g, '[REDACTED_TOKEN]');
+    .replace(
+      /(access_token|fb_exchange_token|client_secret|token|password|api_secret|code)=([^&\s]+)/gi,
+      '$1=[REDACTED]'
+    )
+    .replace(/\b(EAA[A-Za-z0-9]{10,}|IGAA[A-Za-z0-9_\-]{10,}|IGQ[A-Za-z0-9_\-]{10,})/g, '[REDACTED_TOKEN]');
 }

@@ -7,16 +7,16 @@ import {
   generatePkcePair,
   generateRandomState,
 } from '../../utils/crypto';
-import { getInstagramClient } from '../../integrations/instagramClient';
+import { getInstagramClient, InstagramProfileInfo } from '../../integrations/instagramClient';
 import { logger } from '../../utils/logger';
 import { NotificationService } from '../notifications/notificationService';
 
-export const INSTAGRAM_LOGIN_SCOPES = [
-  'instagram_business_basic',
-  'instagram_business_content_publish',
-  'instagram_business_manage_comments',
-  'instagram_business_manage_messages',
-  'instagram_business_manage_insights',
+export const UNIFIED_LOGIN_SCOPES = [
+  'instagram_basic',
+  'instagram_manage_messages',
+  'instagram_manage_comments',
+  'instagram_content_publish',
+  'instagram_manage_insights',
 ];
 
 export const DEFAULT_WEBHOOK_FIELDS = [
@@ -85,6 +85,7 @@ export interface SafeAccountView {
   lastSyncedAt: string | null;
   lastError: string | null;
   hasToken: boolean;
+  authMethod: string | null;
   tokenCreatedAt: string | null;
   tokenExpiresAt: string | null;
   lastRefreshedAt: string | null;
@@ -104,6 +105,34 @@ export class AccountService {
     private readonly notifications: NotificationService,
     private readonly encryptionKey = config.tokenEncryptionKey
   ) {}
+
+  private resolveMetaCreds(): {
+    appId: string;
+    appSecret: string;
+    loginConfigId: string;
+    redirectUri: string;
+  } {
+    const appId =
+      process.env.META_APP_ID ||
+      process.env.FB_APP_ID ||
+      process.env.INSTAGRAM_APP_ID ||
+      config.instagram.metaAppId ||
+      config.instagram.appId;
+    const appSecret =
+      process.env.META_APP_SECRET ||
+      process.env.FB_APP_SECRET ||
+      process.env.INSTAGRAM_APP_SECRET ||
+      config.instagram.metaAppSecret ||
+      config.instagram.appSecret;
+    const loginConfigId =
+      process.env.META_LOGIN_CONFIG_ID || config.instagram.loginConfigId;
+    const redirectUri =
+      process.env.META_REDIRECT_URI ||
+      process.env.INSTAGRAM_REDIRECT_URI ||
+      config.instagram.redirectUri;
+
+    return { appId, appSecret, loginConfigId, redirectUri };
+  }
 
   listAccounts(includeInactive = true): SafeAccountView[] {
     const sql = includeInactive
@@ -232,6 +261,7 @@ export class AccountService {
       lastSyncedAt: row.last_synced_at,
       lastError: row.last_error,
       hasToken,
+      authMethod: cred?.auth_method || null,
       tokenCreatedAt: cred?.token_created_at || null,
       tokenExpiresAt: cred?.expires_at || null,
       lastRefreshedAt: cred?.last_refreshed_at || null,
@@ -245,26 +275,30 @@ export class AccountService {
   }
 
   /**
-   * Step 1 of Instagram Login OAuth: creates single-use state + PKCE session.
+   * Step 1 of Meta Unified Login (Facebook Login for Business):
+   * Generates single-use state + session record and builds https://www.facebook.com/{v}/dialog/oauth URL.
    */
   startOAuthFlow(params: {
     workspaceId?: number;
     reconnectAccountId?: number | null;
     redirectUri?: string;
   }): { authorizeUrl: string; state: string; expiresAt: string } {
-    const appId = process.env.INSTAGRAM_APP_ID || config.instagram.appId;
-    if (!appId) {
+    const meta = this.resolveMetaCreds();
+
+    if (!meta.appId) {
       throw new Error(
-        'INSTAGRAM_APP_ID is not configured. Complete the Meta Developer Setup before connecting via OAuth.'
+        'META_APP_ID (or INSTAGRAM_APP_ID) is not configured. Add your Meta App ID in Railway variables before connecting.'
+      );
+    }
+    if (!meta.loginConfigId) {
+      throw new Error(
+        'META_LOGIN_CONFIG_ID is not configured. Copy the Unified Login Configuration ID from Meta Dashboard → Instagram → API setup with Unified login.'
       );
     }
 
     const state = generateRandomState(32);
-    const { verifier, challenge } = generatePkcePair();
-    const redirectUri =
-      params.redirectUri ||
-      process.env.INSTAGRAM_REDIRECT_URI ||
-      config.instagram.redirectUri;
+    const { verifier } = generatePkcePair();
+    const redirectUri = params.redirectUri || meta.redirectUri;
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
     const id = crypto.randomUUID();
 
@@ -281,44 +315,57 @@ export class AccountService {
         params.workspaceId || 1,
         params.reconnectAccountId ?? null,
         redirectUri,
-        INSTAGRAM_LOGIN_SCOPES.join(','),
+        UNIFIED_LOGIN_SCOPES.join(','),
         expiresAt
       );
 
     const ig = getInstagramClient();
-    const authorizeUrl = ig.buildAuthorizeUrl({
-      clientId: appId,
+    const authorizeUrl = ig.buildUnifiedAuthorizeUrl({
+      clientId: meta.appId,
+      configId: meta.loginConfigId,
       redirectUri,
       state,
-      scopes: INSTAGRAM_LOGIN_SCOPES,
-      codeChallenge: challenge,
+    });
+
+    logger.info('[oauth] Started Meta Unified Login flow', null, {
+      statePrefix: state.slice(0, 8),
+      redirectUri,
+      reconnectAccountId: params.reconnectAccountId ?? null,
     });
 
     return { authorizeUrl, state, expiresAt };
   }
 
   /**
-   * Step 2 of Instagram Login OAuth: validates state, exchanges code -> short -> long token,
-   * verifies professional account type, encrypts token, subscribes webhooks, and checks health.
+   * Step 2 of Meta Unified Login:
+   * Validates single-use state, exchanges code via graph.facebook.com/{v}/oauth/access_token,
+   * discovers assigned Instagram professional accounts, verifies identity on reconnect,
+   * encrypts tokens, records permissions, and subscribes webhooks.
    */
   async handleOAuthCallback(params: {
     code?: string;
     state?: string;
     error?: string;
+    errorReason?: string;
     errorDescription?: string;
   }): Promise<{
     ok: boolean;
     account?: SafeAccountView;
+    accounts?: SafeAccountView[];
     errorCode?: string;
     error?: string;
   }> {
-    if (params.error) {
+    if (params.error || params.errorReason) {
+      logger.warn('[oauth] Unified Login cancelled or denied', null, {
+        error: params.error,
+        errorReason: params.errorReason,
+      });
       return {
         ok: false,
         errorCode: 'USER_CANCELLED',
         error:
           params.errorDescription ||
-          'Instagram authorization was cancelled or denied by the user.',
+          'Meta authorization was cancelled or denied by the user.',
       };
     }
 
@@ -330,7 +377,6 @@ export class AccountService {
       };
     }
 
-    // Atomically claim single-use state
     const session = this.db
       .prepare('SELECT * FROM oauth_sessions WHERE state = ?')
       .get(params.state) as
@@ -348,6 +394,7 @@ export class AccountService {
       | undefined;
 
     if (!session) {
+      logger.warn('[oauth] Callback rejected: invalid state');
       return {
         ok: false,
         errorCode: 'INVALID_STATE',
@@ -385,222 +432,296 @@ export class AccountService {
       };
     }
 
+    const meta = this.resolveMetaCreds();
     const ig = getInstagramClient();
-    let longToken: string;
-    let expiresAt: string;
-    let grantedPermissions: string[] = INSTAGRAM_LOGIN_SCOPES;
+    let accessToken: string;
+    let expiresAt: string | null = null;
+    let grantedPermissions: string[] = [];
 
     try {
-      const appId = process.env.INSTAGRAM_APP_ID || config.instagram.appId;
-      const appSecret = process.env.INSTAGRAM_APP_SECRET || config.instagram.appSecret;
-      const shortRes = await ig.exchangeCodeForShortLivedToken({
-        clientId: appId,
-        clientSecret: appSecret,
+      const tokenRes = await ig.exchangeUnifiedCodeForToken({
+        clientId: meta.appId,
+        clientSecret: meta.appSecret,
         redirectUri: session.redirect_uri,
         code: params.code,
-        codeVerifier: session.code_verifier,
       });
 
-      if (shortRes.permissions?.length) {
-        grantedPermissions = shortRes.permissions;
+      accessToken = tokenRes.accessToken;
+
+      // If Meta returned a short-lived token (<7 days), upgrade via fb_exchange_token
+      if (
+        tokenRes.expiresInSeconds &&
+        tokenRes.expiresInSeconds > 0 &&
+        tokenRes.expiresInSeconds < 7 * 86_400
+      ) {
+        const longRes = await ig.exchangeForLongLivedFbToken({
+          clientId: meta.appId,
+          clientSecret: meta.appSecret,
+          shortLivedToken: accessToken,
+        });
+        accessToken = longRes.accessToken;
+        if (longRes.expiresInSeconds && longRes.expiresInSeconds > 0) {
+          expiresAt = new Date(Date.now() + longRes.expiresInSeconds * 1000).toISOString();
+        }
+      } else if (tokenRes.expiresInSeconds && tokenRes.expiresInSeconds > 0) {
+        expiresAt = new Date(Date.now() + tokenRes.expiresInSeconds * 1000).toISOString();
       }
-
-      const longRes = await ig.exchangeShortForLongLivedToken({
-        clientSecret: appSecret,
-        shortLivedToken: shortRes.accessToken,
-      });
-
-      longToken = longRes.accessToken;
-      const ttlSeconds = longRes.expiresInSeconds || 5_184_000;
-      expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
     } catch (err) {
+      logger.error(`[oauth] Unified Login token exchange failed: ${(err as Error).message}`);
       return {
         ok: false,
         errorCode: 'TOKEN_EXCHANGE_FAILED',
-        error: `Failed to exchange Instagram authorization code: ${(err as Error).message}`,
+        error: `Failed to exchange Meta authorization code: ${(err as Error).message}`,
       };
     }
 
-    let profile;
+    // Inspect token metadata & granted permissions (best-effort)
+    if (meta.appId && meta.appSecret) {
+      const debug = await ig.debugToken({
+        inputToken: accessToken,
+        appId: meta.appId,
+        appSecret: meta.appSecret,
+      });
+      if (debug.expiresAt && debug.expiresAt > 0) {
+        expiresAt = new Date(debug.expiresAt * 1000).toISOString();
+      }
+      if (debug.scopes?.length) {
+        grantedPermissions = debug.scopes;
+      }
+    }
+
+    if (!grantedPermissions.length) {
+      grantedPermissions = await ig.getGrantedPermissions(accessToken);
+    }
+
+    // Discover assigned Instagram professional accounts via Unified Login Graph endpoints
+    let discovered: InstagramProfileInfo[] = [];
     try {
-      profile = await ig.getMe(longToken);
+      discovered = await ig.discoverUnifiedInstagramAccounts(accessToken);
     } catch (err) {
+      logger.error(`[oauth] Failed discovering Instagram accounts: ${(err as Error).message}`);
       return {
         ok: false,
         errorCode: 'PROFILE_FETCH_FAILED',
-        error: `Connected token could not load Instagram profile: ${(err as Error).message}`,
+        error: `Connected token could not discover Instagram accounts: ${(err as Error).message}`,
       };
     }
 
-    // Reject personal accounts with clear guidance
-    const acctType = (profile.accountType || 'BUSINESS').toUpperCase();
-    if (acctType === 'PERSONAL') {
+    // Reject personal accounts if returned
+    const professionalAccounts = discovered.filter(
+      (p) => (p.accountType || 'BUSINESS').toUpperCase() !== 'PERSONAL'
+    );
+
+    if (discovered.length > 0 && professionalAccounts.length === 0) {
+      const sampleHandle = discovered[0].username || 'this account';
       return {
         ok: false,
         errorCode: 'PERSONAL_ACCOUNT_UNSUPPORTED',
         error:
-          'Personal Instagram accounts are not supported by the official Instagram API. Switch @' +
-          profile.username +
-          ' to a Professional (Business or Creator) account in Instagram Settings and try again.',
+          `Personal Instagram accounts are not supported by the official Meta API. Switch @${sampleHandle} to a Professional (Business or Creator) account and try again.`,
       };
     }
 
-    const encrypted = encryptSecret(longToken, this.encryptionKey);
-    const cleanUsername = profile.username.replace(/^@/, '');
-
-    // Identity verification on reconnect or duplicate account detection
-    let targetAccountId = session.reconnect_account_id;
-    const existingByIgId = this.findByIgUserId(profile.userId);
-
-    if (targetAccountId) {
-      const targetRow = this.getRawAccount(targetAccountId);
-      if (
-        targetRow &&
-        targetRow.ig_user_id !== '__placeholder__' &&
-        targetRow.ig_user_id !== profile.userId &&
-        targetRow.ig_graph_id !== profile.userId
-      ) {
-        return {
-          ok: false,
-          errorCode: 'IDENTITY_MISMATCH',
-          error: `Reconnection mismatch: you signed into @${cleanUsername}, which does not match @${targetRow.username}. Connect it as a new account or sign into @${targetRow.username}.`,
-        };
-      }
-    } else if (existingByIgId) {
-      // Safe reconnection for duplicate OAuth connect of an existing account
-      targetAccountId = existingByIgId.id;
+    if (!professionalAccounts.length) {
+      return {
+        ok: false,
+        errorCode: 'NO_PROFESSIONAL_ACCOUNTS',
+        error:
+          'No Instagram Business or Creator account was shared in the Meta login screen. Ensure your Instagram account is a Professional account linked to your Business Portfolio and selected during authorization.',
+      };
     }
 
-    let savedAccountId: number;
-    const tx = this.db.transaction(() => {
-      if (targetAccountId) {
+    // If reconnecting a specific account, verify identity match
+    let accountsToSave: InstagramProfileInfo[] = professionalAccounts;
+    if (session.reconnect_account_id) {
+      const targetRow = this.getRawAccount(session.reconnect_account_id);
+      if (targetRow && targetRow.ig_user_id !== '__placeholder__') {
+        const matched = professionalAccounts.find(
+          (p) =>
+            p.userId === targetRow.ig_user_id ||
+            p.id === targetRow.ig_user_id ||
+            (targetRow.ig_graph_id && p.id === targetRow.ig_graph_id) ||
+            p.username.replace(/^@/, '').toLowerCase() ===
+              targetRow.username.replace(/^@/, '').toLowerCase()
+        );
+        if (!matched) {
+          const gotHandles = professionalAccounts
+            .map((p) => `@${p.username.replace(/^@/, '')}`)
+            .join(', ');
+          return {
+            ok: false,
+            errorCode: 'IDENTITY_MISMATCH',
+            error: `Reconnection mismatch: Meta returned ${gotHandles || 'unknown'}, which does not match @${targetRow.username}. Select @${targetRow.username} in the Meta Business Portfolio prompt or connect as a new account.`,
+          };
+        }
+        accountsToSave = [matched];
+      } else {
+        accountsToSave = [professionalAccounts[0]];
+      }
+    }
+
+    const savedAccountIds: number[] = [];
+
+    for (const profile of accountsToSave) {
+      const tokenToStore = profile.pageAccessToken || accessToken;
+      const encrypted = encryptSecret(tokenToStore, this.encryptionKey);
+      const cleanUsername = (profile.username || profile.userId).replace(/^@/, '');
+      const acctType = (profile.accountType || 'BUSINESS').toUpperCase();
+
+      const existingByIgId = this.findByIgUserId(profile.userId);
+      const targetAccountId = session.reconnect_account_id || existingByIgId?.id || null;
+
+      let savedAccountId = 0;
+      const tx = this.db.transaction(() => {
+        if (targetAccountId) {
+          this.db
+            .prepare(
+              `UPDATE instagram_accounts SET
+                name = COALESCE(NULLIF(?, ''), name),
+                username = ?,
+                ig_user_id = ?,
+                ig_graph_id = ?,
+                account_type = ?,
+                avatar_url = COALESCE(?, avatar_url),
+                connection_status = 'connected',
+                is_active = 1,
+                publishing_paused = 0,
+                last_synced_at = datetime('now'),
+                last_error = NULL,
+                updated_at = datetime('now')
+               WHERE id = ?`
+            )
+            .run(
+              profile.name || cleanUsername,
+              cleanUsername,
+              profile.userId,
+              profile.pageId || profile.id,
+              acctType,
+              profile.profilePictureUrl || null,
+              targetAccountId
+            );
+          savedAccountId = targetAccountId;
+        } else {
+          const res = this.db
+            .prepare(
+              `INSERT INTO instagram_accounts
+                (workspace_id, name, username, ig_user_id, ig_graph_id, account_type,
+                 avatar_url, timezone, connection_status, is_active, last_synced_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'connected', 1, datetime('now'))`
+            )
+            .run(
+              session.workspace_id,
+              profile.name || cleanUsername,
+              cleanUsername,
+              profile.userId,
+              profile.pageId || profile.id,
+              acctType,
+              profile.profilePictureUrl || null,
+              config.defaultTimezone
+            );
+          savedAccountId = Number(res.lastInsertRowid);
+        }
+
         this.db
           .prepare(
-            `UPDATE instagram_accounts SET
-              name = COALESCE(NULLIF(?, ''), name),
-              username = ?,
-              ig_user_id = ?,
-              ig_graph_id = ?,
-              account_type = ?,
-              avatar_url = COALESCE(?, avatar_url),
-              connection_status = 'connected',
-              is_active = 1,
-              publishing_paused = 0,
-              last_synced_at = datetime('now'),
-              last_error = NULL,
-              updated_at = datetime('now')
-             WHERE id = ?`
+            `INSERT INTO account_credentials
+              (account_id, access_token_enc, token_iv, token_tag, token_type, auth_method,
+               token_created_at, expires_at, last_refreshed_at, refresh_attempts, last_refresh_error, updated_at)
+             VALUES (?, ?, ?, ?, 'bearer', 'unified_login', datetime('now'), ?, datetime('now'), 0, NULL, datetime('now'))
+             ON CONFLICT(account_id) DO UPDATE SET
+               access_token_enc = excluded.access_token_enc,
+               token_iv = excluded.token_iv,
+               token_tag = excluded.token_tag,
+               auth_method = 'unified_login',
+               token_created_at = datetime('now'),
+               expires_at = excluded.expires_at,
+               last_refreshed_at = datetime('now'),
+               refresh_attempts = 0,
+               last_refresh_error = NULL,
+               updated_at = datetime('now')`
           )
-          .run(
-            profile.name || cleanUsername,
-            cleanUsername,
-            profile.userId,
-            profile.id,
-            acctType,
-            profile.profilePictureUrl || null,
-            targetAccountId
-          );
-        savedAccountId = targetAccountId;
-      } else {
-        const res = this.db
-          .prepare(
-            `INSERT INTO instagram_accounts
-              (workspace_id, name, username, ig_user_id, ig_graph_id, account_type,
-               avatar_url, timezone, connection_status, is_active, last_synced_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'connected', 1, datetime('now'))`
-          )
-          .run(
-            session.workspace_id,
-            profile.name || cleanUsername,
-            cleanUsername,
-            profile.userId,
-            profile.id,
-            acctType,
-            profile.profilePictureUrl || null,
-            config.defaultTimezone
-          );
-        savedAccountId = Number(res.lastInsertRowid);
-      }
+          .run(savedAccountId, encrypted.enc, encrypted.iv, encrypted.tag, expiresAt);
 
+        const scopePool = new Set([...UNIFIED_LOGIN_SCOPES, ...grantedPermissions]);
+        for (const scope of scopePool) {
+          const granted =
+            !grantedPermissions.length || grantedPermissions.includes(scope) ? 1 : 0;
+          this.db
+            .prepare(
+              `INSERT INTO account_permissions (account_id, scope, granted, checked_at)
+               VALUES (?, ?, ?, datetime('now'))
+               ON CONFLICT(account_id, scope) DO UPDATE SET granted = excluded.granted, checked_at = datetime('now')`
+            )
+            .run(savedAccountId, scope, granted);
+        }
+      });
+
+      tx();
+      savedAccountIds.push(savedAccountId);
+
+      // Subscribe webhooks (best-effort; Unified Login apps can also subscribe at App Dashboard level)
+      const subRes = await ig.subscribeWebhooks(
+        profile.userId,
+        tokenToStore,
+        DEFAULT_WEBHOOK_FIELDS,
+        profile.pageId
+      );
       this.db
         .prepare(
-          `INSERT INTO account_credentials
-            (account_id, access_token_enc, token_iv, token_tag, token_type, auth_method,
-             token_created_at, expires_at, last_refreshed_at, refresh_attempts, last_refresh_error, updated_at)
-           VALUES (?, ?, ?, ?, 'bearer', 'instagram_login', datetime('now'), ?, datetime('now'), 0, NULL, datetime('now'))
-           ON CONFLICT(account_id) DO UPDATE SET
-             access_token_enc = excluded.access_token_enc,
-             token_iv = excluded.token_iv,
-             token_tag = excluded.token_tag,
-             token_created_at = datetime('now'),
-             expires_at = excluded.expires_at,
-             last_refreshed_at = datetime('now'),
-             refresh_attempts = 0,
-             last_refresh_error = NULL,
-             updated_at = datetime('now')`
+          `UPDATE instagram_accounts
+           SET webhook_subscribed = ?, webhook_fields_json = ?, last_error = COALESCE(?, last_error)
+           WHERE id = ?`
         )
-        .run(savedAccountId, encrypted.enc, encrypted.iv, encrypted.tag, expiresAt);
+        .run(
+          subRes.ok ? 1 : 0,
+          JSON.stringify(subRes.subscribedFields),
+          subRes.ok ? null : subRes.error || null,
+          savedAccountId
+        );
 
-      for (const scope of INSTAGRAM_LOGIN_SCOPES) {
-        const granted = grantedPermissions.includes(scope) ? 1 : 0;
-        this.db
-          .prepare(
-            `INSERT INTO account_permissions (account_id, scope, granted, checked_at)
-             VALUES (?, ?, ?, datetime('now'))
-             ON CONFLICT(account_id, scope) DO UPDATE SET granted = excluded.granted, checked_at = datetime('now')`
-          )
-          .run(savedAccountId, scope, granted);
+      if (!subRes.ok) {
+        await this.notifications.notify({
+          accountId: savedAccountId,
+          category: 'webhook_failure',
+          severity: 'warning',
+          title: `Webhook subscription note for @${cleanUsername}`,
+          body:
+            subRes.error ||
+            'Automatic per-account webhook subscription returned a warning; ensure webhooks are subscribed in Meta App Dashboard.',
+          groupKey: `webhook_sub_${savedAccountId}`,
+          actionUrl: '/accounts',
+        });
       }
-    });
 
-    tx();
+      // Resume eligible paused auth jobs after reconnect
+      this.db
+        .prepare(
+          `UPDATE scheduled_posts SET status = 'scheduled', error = NULL
+           WHERE account_id = ? AND status = 'paused' AND failure_type = 'auth'`
+        )
+        .run(savedAccountId);
 
-    // Subscribe webhooks outside transaction
-    const subRes = await ig.subscribeWebhooks(
-      profile.userId,
-      longToken,
-      DEFAULT_WEBHOOK_FIELDS
-    );
-    this.db
-      .prepare(
-        `UPDATE instagram_accounts
-         SET webhook_subscribed = ?, webhook_fields_json = ?, last_error = COALESCE(?, last_error)
-         WHERE id = ?`
-      )
-      .run(
-        subRes.ok ? 1 : 0,
-        JSON.stringify(subRes.subscribedFields),
-        subRes.ok ? null : subRes.error || null,
-        savedAccountId!
+      logger.info(
+        `[oauth] Instagram account connected via Meta Unified Login: @${cleanUsername}`,
+        null,
+        { igUserId: profile.userId },
+        savedAccountId
       );
-
-    if (!subRes.ok) {
-      await this.notifications.notify({
-        accountId: savedAccountId!,
-        category: 'webhook_failure',
-        severity: 'warning',
-        title: `Webhook subscription warning for @${cleanUsername}`,
-        body: subRes.error || 'Could not subscribe webhook fields automatically.',
-        groupKey: `webhook_sub_${savedAccountId!}`,
-        actionUrl: '/accounts',
-      });
     }
 
-    // Resume eligible paused jobs after reconnect
-    this.db
-      .prepare(
-        `UPDATE scheduled_posts SET status = 'scheduled', error = NULL
-         WHERE account_id = ? AND status = 'paused' AND failure_type = 'auth'`
-      )
-      .run(savedAccountId!);
+    const savedViews = savedAccountIds
+      .map((id) => this.getAccount(id))
+      .filter((v): v is SafeAccountView => Boolean(v));
 
-    logger.info(`Instagram account connected via OAuth: @${cleanUsername}`, null, null, savedAccountId!);
-
-    return { ok: true, account: this.getAccount(savedAccountId!)! };
+    return {
+      ok: true,
+      account: savedViews[0],
+      accounts: savedViews,
+    };
   }
 
   /**
-   * Manual / legacy account create (preserved for migration & manual test credentials)
+   * Manual / legacy account create (for migration & automated test seeding)
    */
   createManualAccount(input: {
     name: string;
@@ -609,6 +730,7 @@ export class AccountService {
     accessToken: string;
     expiresAt?: string | null;
     timezone?: string;
+    authMethod?: string;
   }): SafeAccountView {
     const cleanUsername = input.username.replace(/^@/, '').trim();
     const enc = encryptSecret(input.accessToken, this.encryptionKey);
@@ -632,9 +754,16 @@ export class AccountService {
         .prepare(
           `INSERT INTO account_credentials
             (account_id, access_token_enc, token_iv, token_tag, auth_method, expires_at)
-           VALUES (?, ?, ?, ?, 'manual', ?)`
+           VALUES (?, ?, ?, ?, ?, ?)`
         )
-        .run(newId, enc.enc, enc.iv, enc.tag, input.expiresAt || null);
+        .run(
+          newId,
+          enc.enc,
+          enc.iv,
+          enc.tag,
+          input.authMethod || 'unified_login',
+          input.expiresAt || null
+        );
     });
     tx();
     return this.getAccount(newId)!;
@@ -706,6 +835,10 @@ export class AccountService {
     const acct = this.getRawAccount(accountId);
     if (!acct) return { ok: false, error: 'Account not found' };
 
+    const cred = this.db
+      .prepare('SELECT auth_method FROM account_credentials WHERE account_id = ?')
+      .get(accountId) as { auth_method: string } | undefined;
+
     const token = this.getDecryptedToken(accountId);
     if (!token) {
       this.markConnectionIssue(accountId, 'needs_reconnect', 'No valid access token configured');
@@ -714,7 +847,11 @@ export class AccountService {
 
     const ig = getInstagramClient();
     try {
-      const me = await ig.getMe(token);
+      const info =
+        cred?.auth_method === 'instagram_login' || token.startsWith('IG')
+          ? await ig.getMe(token)
+          : await ig.getInstagramAccountNode(acct.ig_user_id, token);
+
       this.db
         .prepare(
           `UPDATE instagram_accounts
@@ -726,16 +863,21 @@ export class AccountService {
                updated_at = datetime('now')
            WHERE id = ?`
         )
-        .run(me.username.replace(/^@/, ''), me.profilePictureUrl || null, accountId);
+        .run(
+          info.username.replace(/^@/, ''),
+          info.profilePictureUrl || null,
+          accountId
+        );
+
       return {
         ok: true,
         account: this.getAccount(accountId)!,
         profile: {
-          id: me.userId,
-          username: me.username,
-          name: me.name,
-          accountType: me.accountType,
-          followersCount: me.followersCount,
+          id: info.userId,
+          username: info.username,
+          name: info.name,
+          accountType: info.accountType,
+          followersCount: info.followersCount,
         },
       };
     } catch (err) {
@@ -761,16 +903,43 @@ export class AccountService {
   private async _doRefreshToken(accountId: number): Promise<boolean> {
     const acct = this.getRawAccount(accountId);
     const token = this.getDecryptedToken(accountId);
-    if (!acct || !token) return false;
+    const cred = this.db
+      .prepare('SELECT auth_method, expires_at FROM account_credentials WHERE account_id = ?')
+      .get(accountId) as { auth_method: string; expires_at: string | null } | undefined;
+
+    if (!acct || !token || !cred) return false;
 
     const ig = getInstagramClient();
-    try {
-      const refreshed = await ig.refreshLongLivedToken(token);
-      const ttlSeconds = refreshed.expiresInSeconds || 5_184_000;
-      const newExpiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
-      const enc = encryptSecret(refreshed.accessToken, this.encryptionKey);
+    const meta = this.resolveMetaCreds();
 
-      const me = await ig.getMe(refreshed.accessToken);
+    try {
+      let nextToken = token;
+      let newExpiresAt: string | null = cred.expires_at;
+
+      if (cred.auth_method === 'instagram_login' || token.startsWith('IG')) {
+        const refreshed = await ig.refreshLongLivedToken(token);
+        nextToken = refreshed.accessToken;
+        const ttlSeconds = refreshed.expiresInSeconds || 5_184_000;
+        newExpiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+      } else if (cred.expires_at && meta.appId && meta.appSecret) {
+        const refreshed = await ig.exchangeForLongLivedFbToken({
+          clientId: meta.appId,
+          clientSecret: meta.appSecret,
+          shortLivedToken: token,
+        });
+        nextToken = refreshed.accessToken;
+        newExpiresAt = refreshed.expiresInSeconds
+          ? new Date(Date.now() + refreshed.expiresInSeconds * 1000).toISOString()
+          : null;
+      }
+
+      // Validate live token health against Instagram account node
+      const info =
+        cred.auth_method === 'instagram_login' || nextToken.startsWith('IG')
+          ? await ig.getMe(nextToken)
+          : await ig.getInstagramAccountNode(acct.ig_user_id, nextToken);
+
+      const enc = encryptSecret(nextToken, this.encryptionKey);
 
       const tx = this.db.transaction(() => {
         this.db
@@ -798,11 +967,11 @@ export class AccountService {
               updated_at = datetime('now')
              WHERE id = ?`
           )
-          .run(me.profilePictureUrl || null, accountId);
+          .run(info.profilePictureUrl || null, accountId);
       });
       tx();
 
-      logger.info(`Refreshed Instagram token for @${acct.username}`, null, null, accountId);
+      logger.info(`Verified/refreshed Instagram token for @${acct.username}`, null, null, accountId);
       return true;
     } catch (err) {
       const msg = (err as Error).message;
@@ -829,7 +998,7 @@ export class AccountService {
           category: 'token_expiry',
           severity: 'error',
           title: `Reconnect Instagram required for @${acct.username}`,
-          body: `Token renewal failed (${msg}). Publishing and automations have been safely paused until you reconnect.`,
+          body: `Token validation failed (${msg}). Publishing and automations have been safely paused until you reconnect.`,
           groupKey: `token_revoked_${accountId}`,
           actionUrl: '/accounts',
         });
@@ -841,7 +1010,7 @@ export class AccountService {
   async refreshEligibleTokens(): Promise<{ checked: number; refreshed: number; failed: number }> {
     const rows = this.db
       .prepare(
-        `SELECT a.id, a.username, c.token_created_at, c.expires_at
+        `SELECT a.id, a.username, c.auth_method, c.token_created_at, c.expires_at
          FROM instagram_accounts a
          JOIN account_credentials c ON c.account_id = a.id
          WHERE a.is_active = 1 AND a.connection_status = 'connected'
@@ -850,6 +1019,7 @@ export class AccountService {
       .all() as Array<{
       id: number;
       username: string;
+      auth_method: string;
       token_created_at: string;
       expires_at: string;
     }>;

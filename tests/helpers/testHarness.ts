@@ -12,6 +12,8 @@ import {
   InstagramProfileInfo,
   InstagramSendResult,
   InstagramTokenResult,
+  LiveInstagramClient,
+  TokenDebugInfo,
   setInstagramClient,
 } from '../../server/src/integrations/instagramClient';
 import {
@@ -38,48 +40,111 @@ export class MockInstagramClient implements InstagramClient {
   public nextPrivateReplyError: { error?: InstagramApiError; uncertain?: boolean } | null = null;
   public nextDirectMessageError: { error?: InstagramApiError; uncertain?: boolean } | null = null;
   public nextOAuthProfile: Partial<InstagramProfileInfo> = {};
+  public nextDiscoveredAccounts: InstagramProfileInfo[] | null = null;
   public nextTokenExchangeError: string | null = null;
+  public nextTokenExpiresIn: number | undefined = undefined;
   public nextRefreshError: { message: string; code?: number } | null = null;
   public subscribeShouldFail = false;
 
-  buildAuthorizeUrl(params: {
+  buildUnifiedAuthorizeUrl(params: {
     clientId: string;
+    configId: string;
     redirectUri: string;
     state: string;
-    scopes: string[];
-    codeChallenge?: string;
   }): string {
-    const u = new URL('https://www.instagram.com/oauth/authorize');
-    u.searchParams.set('client_id', params.clientId);
-    u.searchParams.set('redirect_uri', params.redirectUri);
-    u.searchParams.set('state', params.state);
-    u.searchParams.set('scope', params.scopes.join(','));
-    if (params.codeChallenge) u.searchParams.set('code_challenge', params.codeChallenge);
-    return u.toString();
+    return new LiveInstagramClient('v26.0').buildUnifiedAuthorizeUrl(params);
   }
 
-  async exchangeCodeForShortLivedToken(): Promise<InstagramTokenResult> {
+  async exchangeUnifiedCodeForToken(): Promise<InstagramTokenResult> {
     if (this.nextTokenExchangeError) {
       throw new Error(this.nextTokenExchangeError);
     }
     return {
-      accessToken: 'mock_short_token_' + crypto.randomBytes(4).toString('hex'),
+      accessToken: 'EAA_mock_unified_token_' + crypto.randomBytes(6).toString('hex'),
       tokenType: 'bearer',
-      userId: this.nextOAuthProfile.userId || '17841400000012345',
-      permissions: [
-        'instagram_business_basic',
-        'instagram_business_content_publish',
-        'instagram_business_manage_comments',
-        'instagram_business_manage_messages',
+      expiresInSeconds: this.nextTokenExpiresIn,
+    };
+  }
+
+  async exchangeForLongLivedFbToken(): Promise<InstagramTokenResult> {
+    if (this.nextRefreshError) {
+      const e = new Error(this.nextRefreshError.message) as Error & {
+        igError?: InstagramApiError;
+      };
+      e.igError = {
+        message: this.nextRefreshError.message,
+        code: this.nextRefreshError.code,
+      };
+      throw e;
+    }
+    return {
+      accessToken: 'EAA_mock_refreshed_token_' + crypto.randomBytes(6).toString('hex'),
+      tokenType: 'bearer',
+      expiresInSeconds: 5_184_000,
+    };
+  }
+
+  async debugToken(): Promise<TokenDebugInfo> {
+    return {
+      isValid: !this.nextRefreshError,
+      type: 'SYSTEM_USER',
+      expiresAt: this.nextTokenExpiresIn
+        ? Math.floor(Date.now() / 1000) + this.nextTokenExpiresIn
+        : 0,
+      scopes: [
+        'instagram_basic',
+        'instagram_manage_messages',
+        'instagram_manage_comments',
+        'instagram_content_publish',
+        'instagram_manage_insights',
       ],
     };
   }
 
-  async exchangeShortForLongLivedToken(): Promise<InstagramTokenResult> {
+  async getGrantedPermissions(): Promise<string[]> {
+    return [
+      'instagram_basic',
+      'instagram_manage_messages',
+      'instagram_manage_comments',
+      'instagram_content_publish',
+      'instagram_manage_insights',
+    ];
+  }
+
+  async discoverUnifiedInstagramAccounts(): Promise<InstagramProfileInfo[]> {
+    if (this.nextDiscoveredAccounts) {
+      return this.nextDiscoveredAccounts;
+    }
+    return [
+      {
+        id: this.nextOAuthProfile.id || '17841400000012345',
+        userId: this.nextOAuthProfile.userId || '17841400000012345',
+        username: this.nextOAuthProfile.username || 'myskinvilena',
+        name: this.nextOAuthProfile.name || 'Vilena',
+        accountType: this.nextOAuthProfile.accountType || 'BUSINESS',
+        profilePictureUrl: 'https://example.com/avatar.jpg',
+      },
+    ];
+  }
+
+  async getInstagramAccountNode(igUserId: string): Promise<InstagramProfileInfo> {
+    if (this.nextRefreshError) {
+      const e = new Error(this.nextRefreshError.message) as Error & {
+        igError?: InstagramApiError;
+      };
+      e.igError = {
+        message: this.nextRefreshError.message,
+        code: this.nextRefreshError.code,
+      };
+      throw e;
+    }
     return {
-      accessToken: 'mock_long_token_' + crypto.randomBytes(6).toString('hex'),
-      tokenType: 'bearer',
-      expiresInSeconds: 5_184_000,
+      id: igUserId,
+      userId: igUserId,
+      username: this.nextOAuthProfile.username || 'myskinvilena',
+      name: this.nextOAuthProfile.name || 'Vilena',
+      accountType: this.nextOAuthProfile.accountType || 'BUSINESS',
+      profilePictureUrl: 'https://example.com/avatar.jpg',
     };
   }
 
@@ -280,9 +345,13 @@ export interface TestEnv {
 export async function createTestEnv(): Promise<TestEnv> {
   process.env.NODE_ENV = 'test';
   process.env.VITEST = '1';
-  process.env.INSTAGRAM_APP_ID = 'mock_ig_app_id';
-  process.env.INSTAGRAM_APP_SECRET = 'mock_ig_app_secret';
+  process.env.META_APP_ID = 'mock_meta_app_id';
   process.env.META_APP_SECRET = 'mock_meta_secret';
+  process.env.META_LOGIN_CONFIG_ID = '123456789012345';
+  process.env.INSTAGRAM_REDIRECT_URI =
+    'https://postqueue-v3-production.up.railway.app/api/oauth/instagram/callback';
+  process.env.INSTAGRAM_APP_ID = 'mock_meta_app_id';
+  process.env.INSTAGRAM_APP_SECRET = 'mock_meta_secret';
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pq-v3-test-'));
   const dbPath = path.join(dir, 'postqueue.db');
